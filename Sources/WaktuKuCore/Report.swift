@@ -23,11 +23,13 @@ public struct Report: Equatable, Sendable {
     public struct Bucket: Identifiable, Equatable, Sendable {
         public var interval: DateInterval
         public var seconds: TimeInterval
+        public var machineSeconds: TimeInterval
         public var id: Date { interval.start }
     }
 
     public var interval: DateInterval
     public var total: TimeInterval
+    public var machineTotal: TimeInterval
     public var apps: [AppTotal]
     public var buckets: [Bucket]
 
@@ -35,6 +37,7 @@ public struct Report: Equatable, Sendable {
         interval = period.interval(containing: date, calendar: calendar)
         apps = try store.appTotals(in: interval)
         total = apps.reduce(0) { $0 + $1.seconds }
+        machineTotal = apps.reduce(0) { $0 + $1.machineSeconds }
 
         // Ask the calendar for each step: a day is not always 24 hours.
         buckets = []
@@ -42,7 +45,8 @@ public struct Report: Equatable, Sendable {
         while start < interval.end {
             let next = min(calendar.date(byAdding: period.bucketUnit, value: 1, to: start)!, interval.end)
             let bucket = DateInterval(start: start, end: next)
-            buckets.append(Bucket(interval: bucket, seconds: try store.totalSeconds(in: bucket)))
+            let seconds = try store.totalSeconds(in: bucket)
+            buckets.append(Bucket(interval: bucket, seconds: seconds.active, machineSeconds: seconds.machine))
             start = next
         }
     }

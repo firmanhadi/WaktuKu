@@ -23,13 +23,20 @@ final class Tracker: ObservableObject {
         didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
     }
 
-    private enum Suspension { case sleep, screensOff, otherUser }
+    private enum Suspension { case sleep, otherUser }
 
     private var store: ActivityStore?
     private var recorder: ActivityRecorder?
     private var classifier = ProjectClassifier(projects: [])
     private var suspensions: Set<Suspension> = []
+    private var screensAreOff = false
     private var timer: Timer?
+    private var napPrevention: NSObjectProtocol?
+
+    /// The app the user is in, or was in before leaving.
+    private var front: (activity: Activity, pid: pid_t)?
+    private let load = ProcessLoad()
+    private var busyPeriod = BusyPeriod()
 
     init() {
         let saved = UserDefaults.standard.integer(forKey: "idleMinutes")
@@ -37,6 +44,7 @@ final class Tracker: ObservableObject {
 
         do {
             let store = try ActivityStore(path: try Self.databaseURL().path)
+            try store.claimForThisMac()
             self.store = store
             recorder = ActivityRecorder(store: store)
             try loadProjects()
@@ -46,6 +54,10 @@ final class Tracker: ObservableObject {
         }
 
         observeWorkspace()
+        // Without this, macOS may slow the timer down while no window is visible. The Mac can still sleep.
+        napPrevention = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Recording activity every few seconds"
+        )
         let timer = Timer(timeInterval: Self.interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -73,6 +85,30 @@ final class Tracker: ObservableObject {
         revision += 1
     }
 
+    func assign(app bundleID: String, to project: Project.ID?) throws {
+        try saveProjects(projects.assigning(app: bundleID, to: project))
+    }
+
+    /// Ignores blank names.
+    func addProject(named name: String, app bundleID: String?) throws {
+        guard !name.allSatisfy(\.isWhitespace) else { return }
+        let project = Project(name: name)
+        var projects = projects + [project]
+        if let bundleID { projects = projects.assigning(app: bundleID, to: project.id) }
+        try saveProjects(projects)
+    }
+
+    /// Shows what a sync added to the database.
+    func reload() {
+        do {
+            try loadProjects()
+            today = try report(.day, containing: Date())
+            revision += 1
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func loadProjects() throws {
         projects = try store?.projects() ?? []
         classifier = ProjectClassifier(projects: projects)
@@ -94,10 +130,29 @@ final class Tracker: ObservableObject {
         canReadTitles = ActivitySampler.canReadTitles
         let now = Date()
         perform { recorder in
-            guard !isPaused, suspensions.isEmpty,
-                  let observation = ActivitySampler.observe(idleThreshold: TimeInterval(idleMinutes * 60), now: now)
-            else { return }
+            guard !isPaused, suspensions.isEmpty, let observation = observe(at: now) else { return }
             try recorder.record(observation, at: now)
+        }
+    }
+
+    private func observe(at now: Date) -> Observation? {
+        guard let presence = ActivitySampler.presence(
+            idleThreshold: TimeInterval(idleMinutes * 60), screensAreOff: screensAreOff, now: now
+        ) else { return nil }
+
+        if case .present(let activity, let pid) = presence {
+            if pid != front?.pid { busyPeriod = BusyPeriod() }
+            front = (activity, pid)
+        }
+        // Also measured while the user is present, to know since when the app has been busy once they leave.
+        let busySince = front.flatMap { busyPeriod.update(isBusy: load.isBusy($0.pid), at: now) }
+
+        switch presence {
+        case .present(let activity, _):
+            return .active(activity)
+        case .away(let since):
+            guard let front, let busySince else { return .away(since: since) }
+            return .working(front.activity, awaySince: since, busySince: busySince)
         }
     }
 
@@ -119,7 +174,14 @@ final class Tracker: ObservableObject {
     private func observeWorkspace() {
         on(NSWorkspace.didActivateApplicationNotification) { $0.tick() }
         suspend(.sleep, from: NSWorkspace.willSleepNotification, until: NSWorkspace.didWakeNotification)
-        suspend(.screensOff, from: NSWorkspace.screensDidSleepNotification, until: NSWorkspace.screensDidWakeNotification)
+        on(NSWorkspace.screensDidSleepNotification) {
+            $0.screensAreOff = true
+            $0.tick()
+        }
+        on(NSWorkspace.screensDidWakeNotification) {
+            $0.screensAreOff = false
+            $0.tick()
+        }
         suspend(
             .otherUser,
             from: NSWorkspace.sessionDidResignActiveNotification,
@@ -149,7 +211,7 @@ final class Tracker: ObservableObject {
     // MARK: Storage location
 
     /// Window titles are private, so only this user may read the folder.
-    private static func databaseURL() throws -> URL {
+    static func databaseURL() throws -> URL {
         if let path = ProcessInfo.processInfo.environment["WAKTUKU_DB"] {
             return URL(fileURLWithPath: path)
         }

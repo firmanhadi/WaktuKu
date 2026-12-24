@@ -4,6 +4,11 @@ import WaktuKuCore
 
 /// Asks macOS what the user is doing right now.
 enum ActivitySampler {
+    enum Presence {
+        case present(Activity, pid_t)
+        case away(since: Date)
+    }
+
     /// These are frontmost while the screen is locked.
     private static let lockScreenApps: Set<String> = ["com.apple.loginwindow", "com.apple.ScreenSaver.Engine"]
 
@@ -15,19 +20,19 @@ enum ActivitySampler {
     }
 
     @MainActor
-    static func observe(idleThreshold: TimeInterval, now: Date) -> Observation? {
+    static func presence(idleThreshold: TimeInterval, screensAreOff: Bool, now: Date) -> Presence? {
         let idle = secondsSinceLastInput()
-        if idle >= idleThreshold {
-            return .away(since: now.addingTimeInterval(-idle))
-        }
+        let away = Presence.away(since: now.addingTimeInterval(-idle))
+        if idle >= idleThreshold || screensAreOff { return away }
         // Briefly nil while switching apps.
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let name = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
         let bundleID = app.bundleIdentifier ?? name
         if lockScreenApps.contains(bundleID) {
-            return .away(since: now)
+            return away
         }
-        return .active(Activity(bundleID: bundleID, appName: name, title: windowTitle(of: app.processIdentifier)))
+        let pid = app.processIdentifier
+        return .present(Activity(bundleID: bundleID, appName: name, title: windowTitle(of: pid)), pid)
     }
 
     private static func secondsSinceLastInput() -> TimeInterval {

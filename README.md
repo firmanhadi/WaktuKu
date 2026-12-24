@@ -1,13 +1,15 @@
 # WaktuKu
 
-A small, private time tracker for the macOS menu bar. It records which app and window you use, and keeps everything on your Mac: no account, no network access, no third-party libraries.
+A small, private time tracker for the macOS menu bar. It records which app and window you use, and keeps everything on your Mac, unless you turn on encrypted sync with your own GitHub repository. No third-party libraries.
 
 ## Features
 
 - Records the active app and window title every 5 seconds
 - Leaves out idle time, sleep, and time when the screen is locked
+- Counts **machine time** separately: an app that keeps processing or downloading while you are away
 - Shows a day by hour and a week by day, with a breakdown per app and window title
-- Sorts time into projects by keywords
+- Sorts time into projects by app and by keywords
+- Restores and combines your history on several Macs through a private GitHub repository (optional)
 - Pause, idle limit, and launch at login from the menu bar
 
 ## Build
@@ -32,14 +34,57 @@ The `-plugin-path` part is only needed without Xcode, because SwiftPM does not f
 
 ## Projects
 
-In the dashboard, choose **Projects**, then **Edit Projects…**. Give each project keywords, one per line, that appear in its app names or window titles.
+To put an app in a project, drag it from the **Apps** list onto the project, or click **Assign** in its row. An app can be in one project.
+
+For apps you use in several projects, such as a browser, add keywords: click **Edit Projects…** and enter keywords, one per line, that appear in the app name or window title.
 
 - Upper and lower case and accents don't matter.
 - A keyword matches words that start with it: `paper` finds "Papers" and "paper2", but not "newspaper".
 - Keywords of up to 3 characters must match a whole word: `TA` does not find "table".
-- When several projects match, the one highest in the list gets the time.
+- Keywords win over the app's project.
+- When keywords from several projects match, the project highest in the list gets the time.
 
 Rules apply when a report is shown, so they also sort time you have already recorded. Anything that matches no project is listed under **Unassigned**.
+
+## Machine time
+
+When you go idle, lock the screen, or the screen turns off, WaktuKu keeps watching the app you left in front. Machine time is counted while that app, or a program it started, does one of these:
+
+- uses at least half a CPU core
+- asks macOS not to sleep, as many apps do for downloads and long tasks
+
+It is never added to your active time, and it stops when the Mac sleeps. WaktuKu does not keep the Mac awake. For a long job in Terminal, use `caffeinate -i`, for example `caffeinate -i python process.py`.
+
+Not detected: jobs in other apps than the one in front, jobs that run outside the app that started them (such as in Docker or tmux), and downloads in apps that don't ask macOS to stay awake.
+
+## GitHub sync
+
+Sync keeps an encrypted copy of your history and projects in a GitHub repository, and restores it on other Macs.
+
+1. Create an empty private repository, separate from this one, for example `yourname/WaktuKu-data`.
+2. Sign in on the Mac: `gh auth login` ([GitHub CLI](https://cli.github.com)). Without `gh`, git's own GitHub sign-in is used.
+3. In the WaktuKu menu, choose **Set Up GitHub Sync…**, enter the repository, and choose a passphrase.
+
+On another Mac, do steps 2 and 3 with the same repository and passphrase. Its history appears after the first sync.
+
+WaktuKu syncs when it starts and every 30 minutes. Before you switch to another Mac, choose **Sync Now** to send the latest activity. Time from all Macs is added together. If you change projects on two Macs, the newest change wins.
+
+**Encryption:** files are encrypted with AES-256-GCM before upload, with a key made from your passphrase. There is no way to recover a forgotten passphrase. GitHub can still see which days have data for each Mac, roughly how much, and when it was synced.
+
+**On this Mac:** the key is in `~/Library/Application Support/WaktuKu/sync.key`, next to the unencrypted history.
+
+**Deleting:** erasing the history on one Mac does not erase the copy on GitHub. To remove it completely, delete the GitHub repository.
+
+## Import from Timing
+
+If [Timing](https://timingapp.com) is installed, the WaktuKu menu offers **Import from Timing…**. It reads Timing's local database and never changes it.
+
+- Imported: apps, window titles, times and projects, up to the moment WaktuKu began recording on this Mac.
+- Past activities keep the project they had in Timing.
+- Apps that spent at least 80% of the last year in one project are assigned to it, unless you already assigned them.
+- Not imported: manual time entries, website addresses and file paths, project groups, and Timing's rules.
+
+Import on one Mac only, because Timing's database already contains your other synced devices.
 
 ## Permissions
 
@@ -57,7 +102,7 @@ Everything is in `~/Library/Application Support/WaktuKu/waktuku.db`, a SQLite fi
 
 ## Limits
 
-- Watching a video or reading without touching the mouse or keyboard counts as idle after the limit you set (5 minutes by default).
+- Watching a video or reading without touching the mouse or keyboard counts as idle after the limit you set (5 minutes by default). It usually isn't machine time either.
 - Websites appear by window title, not by address.
 
 ## Code

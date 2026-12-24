@@ -3,11 +3,18 @@ import WaktuKuCore
 
 @main
 struct WaktuKuApp: App {
-    @StateObject private var tracker = Tracker()
+    @StateObject private var tracker: Tracker
+    @StateObject private var sync: SyncController
+
+    init() {
+        let tracker = Tracker()
+        _tracker = StateObject(wrappedValue: tracker)
+        _sync = StateObject(wrappedValue: SyncController(onChange: { [weak tracker] in tracker?.reload() }))
+    }
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView().environmentObject(tracker)
+            MenuView().environmentObject(tracker).environmentObject(sync)
         } label: {
             Image(systemName: tracker.isPaused ? "pause.circle" : "clock")
                 .accessibilityLabel(tracker.isPaused ? "WaktuKu, paused" : "WaktuKu")
@@ -17,12 +24,23 @@ struct WaktuKuApp: App {
         Window("WaktuKu", id: "dashboard") {
             DashboardView().environmentObject(tracker)
         }
-        .defaultSize(width: 680, height: 640)
+        .defaultSize(width: 800, height: 680)
+
+        Window("GitHub Sync", id: "sync") {
+            SyncView().environmentObject(sync)
+        }
+        .windowResizability(.contentSize)
+
+        Window("Import from Timing", id: "timing") {
+            TimingImportView().environmentObject(sync)
+        }
+        .windowResizability(.contentSize)
     }
 }
 
 private struct MenuView: View {
     @EnvironmentObject private var tracker: Tracker
+    @EnvironmentObject private var sync: SyncController
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -32,6 +50,11 @@ private struct MenuView: View {
                 Text("today").foregroundStyle(.secondary)
                 Spacer()
                 Button(tracker.isPaused ? "Resume" : "Pause") { tracker.isPaused.toggle() }
+            }
+            if let machine = tracker.today?.machineTotal, machine > 0 {
+                Label("\(formatDuration(machine)) machine time", systemImage: MachineTime.symbol)
+                    .foregroundStyle(.secondary)
+                    .help(MachineTime.explanation)
             }
 
             if let apps = tracker.today?.apps, !apps.isEmpty {
@@ -64,6 +87,20 @@ private struct MenuView: View {
                 set: { tracker.setLaunchesAtLogin($0) }
             ))
 
+            if sync.canImportTiming {
+                Button("Import from Timing…") {
+                    openWindow(id: "timing")
+                    NSApp.activate()
+                }
+            }
+            HStack {
+                SyncStatus()
+                Spacer()
+                Button(sync.isOn ? "GitHub Sync…" : "Set Up GitHub Sync…") {
+                    openWindow(id: "sync")
+                    NSApp.activate()
+                }
+            }
             HStack {
                 Button("Open Dashboard") {
                     openWindow(id: "dashboard")
@@ -89,14 +126,45 @@ struct AppLabel: View {
                 .accessibilityHidden(true)
             Text(app.appName).lineLimit(1)
             Spacer()
-            Text(formatDuration(app.seconds)).monospacedDigit().foregroundStyle(.secondary)
+            Durations(seconds: app.seconds, machineSeconds: app.machineSeconds)
         }
     }
 }
 
+enum MachineTime {
+    static let symbol = "gearshape"
+    static let explanation = "Machine time: the app was working while you were away"
+}
+
+/// Active time at the trailing edge, with machine time before it when there is any.
+struct Durations: View {
+    let seconds: TimeInterval
+    let machineSeconds: TimeInterval
+
+    var body: some View {
+        HStack {
+            if machineSeconds > 0 {
+                Label(formatDuration(machineSeconds), systemImage: MachineTime.symbol)
+                    .help(MachineTime.explanation)
+                    .accessibilityLabel("\(formatDuration(machineSeconds)) machine time")
+            }
+            Text(formatDuration(seconds)).frame(minWidth: 56, alignment: .trailing)
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+        .foregroundStyle(.secondary)
+    }
+}
+
 @MainActor
-private enum AppIcons {
+enum AppIcons {
     private static var cache: [String: NSImage] = [:]
+
+    static func name(for bundleID: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            .map { $0.deletingPathExtension().lastPathComponent } ?? bundleID
+    }
 
     static func icon(for bundleID: String) -> NSImage {
         if let icon = cache[bundleID] { return icon }

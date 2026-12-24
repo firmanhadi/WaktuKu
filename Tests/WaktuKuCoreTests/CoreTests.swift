@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import WaktuKuCore
 
@@ -63,6 +64,99 @@ private func seconds(_ store: ActivityStore) throws -> [String: TimeInterval] {
     #expect(try seconds(store) == ["test.editor": 70])
 }
 
+@Test func machineTimeIsSeparateAndStartsWhenBothAwayAndBusy() throws {
+    let (store, recorder) = try makeRecorder()
+    for second in stride(from: 0.0, through: 100, by: 10) {
+        try recorder.record(.active(editor), at: at(second))
+    }
+    // Last input at 40, busy since 60, noticed at 110.
+    try recorder.record(.working(editor, awaySince: at(40), busySince: at(60)), at: at(110))
+    try recorder.record(.working(editor, awaySince: at(40), busySince: at(60)), at: at(120))
+    // The job ends, then another starts.
+    try recorder.record(.away(since: at(40)), at: at(130))
+    try recorder.record(.working(editor, awaySince: at(40), busySince: at(140)), at: at(140))
+    try recorder.record(.working(editor, awaySince: at(40), busySince: at(140)), at: at(145))
+    // The user comes back, then leaves without a job running.
+    try recorder.record(.active(browser), at: at(150))
+    try recorder.record(.active(browser), at: at(160))
+    try recorder.record(.away(since: at(155)), at: at(165))
+
+    let totals = try store.appTotals(in: everything)
+    #expect(totals == [
+        AppTotal(bundleID: "test.editor", appName: "Editor", seconds: 40, machineSeconds: 70),
+        AppTotal(bundleID: "test.browser", appName: "Browser", seconds: 5),
+    ])
+    let report = try Report(store: store, period: .week, containing: t0)
+    #expect(report.total == 45)
+    #expect(report.machineTotal == 70)
+    #expect(report.buckets.reduce(0) { $0 + $1.machineSeconds } == 70)
+}
+
+@Test func sleepStopsMachineTime() throws {
+    let (store, recorder) = try makeRecorder()
+    try recorder.record(.working(editor, awaySince: at(0), busySince: at(0)), at: at(0))
+    try recorder.record(.working(editor, awaySince: at(0), busySince: at(0)), at: at(10))
+    try recorder.interrupt(at: at(12))
+    try recorder.record(.working(editor, awaySince: at(0), busySince: at(9000)), at: at(9000))
+    try recorder.record(.working(editor, awaySince: at(0), busySince: at(9000)), at: at(9005))
+    #expect(try store.appTotals(in: everything).map(\.machineSeconds) == [17])
+}
+
+@Test func busyPeriodIgnoresShortPauses() {
+    var busy = BusyPeriod()
+    #expect(busy.update(isBusy: false, at: at(0)) == nil)
+    #expect(busy.update(isBusy: true, at: at(5)) == at(5))
+    #expect(busy.update(isBusy: false, at: at(15)) == at(5))
+    #expect(busy.update(isBusy: true, at: at(20)) == at(5))
+    #expect(busy.update(isBusy: false, at: at(40)) == nil)
+    #expect(busy.update(isBusy: true, at: at(45)) == at(45))
+    #expect(busy.update(isBusy: true, at: at(5000)) == at(5000))
+}
+
+@Test(arguments: [
+    // The shell only waits; its child does the work.
+    ("/usr/bin/yes > /dev/null & wait", true),
+    ("/usr/bin/caffeinate -i /bin/sleep 20 & wait", true),
+    ("/usr/bin/caffeinate -d /bin/sleep 20 & wait", false),
+    ("/bin/sleep 20 & wait", false),
+])
+func detectsRealWork(command: String, expected: Bool) async throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", "trap 'kill $!' TERM; " + command]
+    try process.run()
+    defer { process.terminate() }
+
+    let load = ProcessLoad()
+    _ = load.isBusy(process.processIdentifier)
+    try await Task.sleep(for: .seconds(2))
+    #expect(load.isBusy(process.processIdentifier) == expected)
+}
+
+@Test func oldDatabaseKeepsItsTimeAsActive() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).db").path
+    defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
+    var db: OpaquePointer?
+    #expect(sqlite3_open(path, &db) == SQLITE_OK)
+    #expect(sqlite3_exec(db, """
+        CREATE TABLE segment (id INTEGER PRIMARY KEY, started_at REAL NOT NULL, ended_at REAL NOT NULL,
+            bundle_id TEXT NOT NULL, app_name TEXT NOT NULL, title TEXT NOT NULL DEFAULT '');
+        INSERT INTO segment VALUES (1, 1800000000, 1800000010, 'test.editor', 'Editor', 'a.txt');
+        CREATE TABLE project (id TEXT PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL, keywords TEXT NOT NULL);
+        INSERT INTO project VALUES ('6F9619FF-8B86-D011-B42D-00C04FC964FF', 0, 'Teaching', 'kuliah');
+        PRAGMA user_version = 2;
+        """, nil, nil, nil) == SQLITE_OK)
+    sqlite3_close(db)
+
+    for _ in 1...2 {
+        let store = try ActivityStore(path: path)
+        #expect(try store.appTotals(in: everything)
+            == [AppTotal(bundleID: "test.editor", appName: "Editor", seconds: 10)])
+        #expect(try store.projects().map(\.name) == ["Teaching"])
+        #expect(try store.projects().map(\.keywords) == [["kuliah"]])
+    }
+}
+
 @Test func interruptEndsTheSegment() throws {
     let (store, recorder) = try makeRecorder()
     try recorder.record(.active(editor), at: at(0))
@@ -121,7 +215,7 @@ private func seconds(_ store: ActivityStore) throws -> [String: TimeInterval] {
 }
 
 private func project(for title: String, app: String = "Safari", _ projects: [Project]) -> String? {
-    ProjectClassifier(projects: projects).project(appName: app, title: title)?.name
+    ProjectClassifier(projects: projects).project(bundleID: "test.\(app)", appName: app, title: title)?.name
 }
 
 @Test(arguments: [
@@ -150,6 +244,27 @@ func keywordMatching(keyword: String, title: String, expected: Bool) {
     #expect(project(for: "Kuliah GIS", [research, teaching]) == "Research")
     #expect(project(for: "", app: "QGIS", [teaching, research]) == "Research")
     #expect(project(for: "News", [teaching, research]) == nil)
+}
+
+@Test func keywordsWinOverTheAppsProject() {
+    let research = Project(name: "Research", apps: ["test.Zen"])
+    let teaching = Project(name: "Teaching", keywords: ["kuliah"])
+    #expect(project(for: "Kuliah 3", app: "Zen", [research, teaching]) == "Teaching")
+    #expect(project(for: "News", app: "Zen", [research, teaching]) == "Research")
+    #expect(project(for: "Zen", app: "Mail", [research, teaching]) == nil)
+}
+
+@Test func assigningMovesAnApp() throws {
+    let first = Project(name: "First", apps: ["a", "b"])
+    let second = Project(name: "Second", keywords: ["x"])
+    let moved = [first, second].assigning(app: "a", to: second.id)
+    #expect(moved.map(\.apps) == [["b"], ["a"]])
+    #expect(moved.assigning(app: "a", to: second.id) == moved)
+    #expect(moved.assigning(app: "a", to: nil).map(\.apps) == [["b"], []])
+
+    let store = try ActivityStore(path: ":memory:")
+    try store.saveProjects(moved)
+    #expect(try store.projects() == moved)
 }
 
 @Test func projectTotalsAddUpToAllTime() throws {

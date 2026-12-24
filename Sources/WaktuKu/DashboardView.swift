@@ -11,6 +11,9 @@ struct DashboardView: View {
     @ViewState private var projectTotals: [ProjectTotal] = []
     @ViewState private var grouping = Grouping.apps
     @ViewState private var isEditingProjects = false
+    @ViewState private var isNamingProject = false
+    @ViewState private var newProjectName = ""
+    @ViewState private var newProjectApp: AppTotal?
     @ViewState private var errorMessage: String?
 
     private enum Grouping: String, CaseIterable {
@@ -31,7 +34,11 @@ struct DashboardView: View {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
             }
             if let report {
-                Text(formatDuration(report.total)).font(.largeTitle.bold())
+                HStack(alignment: .firstTextBaseline, spacing: 24) {
+                    ChartTotal(name: "active", seconds: report.total, color: ActivityChart.activeColor)
+                    ChartTotal(name: "machine", seconds: report.machineTotal, color: ActivityChart.machineColor)
+                        .help(MachineTime.explanation)
+                }
                 ActivityChart(report: report, period: period)
                     .frame(height: 180)
                 if report.apps.isEmpty {
@@ -44,10 +51,37 @@ struct DashboardView: View {
             Spacer(minLength: 0)
         }
         .padding()
-        .frame(minWidth: 520, minHeight: 480)
+        .frame(minWidth: 680, minHeight: 480)
         .task(id: Query(period: period, date: date, revision: tracker.revision)) { load() }
         .sheet(isPresented: $isEditingProjects) {
             ProjectsEditor(projects: tracker.projects)
+        }
+        .alert("New Project", isPresented: $isNamingProject) {
+            TextField("Name", text: $newProjectName)
+            Button("Create") {
+                attempt { try tracker.addProject(named: newProjectName, app: newProjectApp?.bundleID) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let newProjectApp { Text("\(newProjectApp.appName) will be assigned to it.") }
+        }
+    }
+
+    private func assign(_ bundleID: String, to project: Project.ID?) {
+        attempt { try tracker.assign(app: bundleID, to: project) }
+    }
+
+    private func nameNewProject(for app: AppTotal?) {
+        newProjectApp = app
+        newProjectName = ""
+        isNamingProject = true
+    }
+
+    private func attempt(_ action: () throws -> Void) {
+        do {
+            try action()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -68,19 +102,54 @@ struct DashboardView: View {
     private func breakdown(_ report: Report) -> some View {
         switch grouping {
         case .apps:
-            List(report.apps) { app in
-                AppRow(app: app, interval: report.interval, revision: tracker.revision)
+            HStack(spacing: 12) {
+                List(report.apps) { app in
+                    AppRow(
+                        app: app, interval: report.interval, revision: tracker.revision,
+                        assign: { assign(app.bundleID, to: $0) }, newProject: { nameNewProject(for: app) }
+                    )
+                }
+                .listStyle(.inset)
+                projectPanel(report).frame(width: 200)
             }
-            .listStyle(.inset)
         case .projects where tracker.projects.isEmpty:
             ContentUnavailableView(
                 "No projects yet",
                 systemImage: "folder",
-                description: Text("Add a project with keywords to sort your time, including time already recorded.")
+                description: Text("Assign apps to a project, or add keywords. This also sorts time already recorded.")
             )
         case .projects:
             List(projectTotals) { ProjectRow(total: $0) }
                 .listStyle(.inset)
+        }
+    }
+
+    private func projectPanel(_ report: Report) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Drag apps to a project").font(.callout).foregroundStyle(.secondary)
+                ForEach(tracker.projects) { project in
+                    AppDropTarget { assign($0, to: project.id) } content: {
+                        HStack {
+                            Label(project.name, systemImage: "folder").lineLimit(1)
+                            Spacer()
+                            Text(formatDuration(projectTotals.first { $0.id == project.id }?.seconds ?? 0))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                AppDropTarget { bundleID in
+                    nameNewProject(for: report.apps.first { $0.bundleID == bundleID })
+                } content: {
+                    Button { nameNewProject(for: nil) } label: {
+                        Label("New Project…", systemImage: "plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 
@@ -141,12 +210,52 @@ struct DashboardView: View {
     }
 }
 
+/// Highlights while an app is dragged over it.
+private struct AppDropTarget<Content: View>: View {
+    let onDrop: (_ bundleID: String) -> Void
+    @ViewBuilder let content: Content
+    @ViewState private var isTargeted = false
+
+    var body: some View {
+        content
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isTargeted ? AnyShapeStyle(.tint.opacity(0.25)) : AnyShapeStyle(.quaternary.opacity(0.5)),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .contentShape(Rectangle())
+            .dropDestination(for: String.self) { items, _ in
+                // Text dragged in from other apps is not an app from the list.
+                guard let item = items.first, let bundleID = DraggedApp.bundleID(from: item) else { return false }
+                onDrop(bundleID)
+                return true
+            } isTargeted: { isTargeted = $0 }
+    }
+}
+
+private enum DraggedApp {
+    private static let prefix = "waktuku-app:"
+
+    static func text(for app: AppTotal) -> String { prefix + app.bundleID }
+
+    static func bundleID(from text: String) -> String? {
+        text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : nil
+    }
+}
+
 private struct AppRow: View {
     @EnvironmentObject private var tracker: Tracker
     let app: AppTotal
     let interval: DateInterval
     let revision: Int
+    let assign: (Project.ID?) -> Void
+    let newProject: () -> Void
     @ViewState private var isExpanded = false
+
+    private var project: Project? {
+        tracker.projects.first { $0.apps.contains(app.bundleID) }
+    }
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
@@ -158,14 +267,41 @@ private struct AppRow: View {
                             .truncationMode(.middle)
                             .help(item.title)
                         Spacer()
-                        Text(formatDuration(item.seconds)).monospacedDigit()
+                        Durations(seconds: item.seconds, machineSeconds: item.machineSeconds)
                     }
                     .foregroundStyle(.secondary)
                 }
             }
         } label: {
-            AppLabel(app: app)
+            HStack {
+                AppLabel(app: app)
+                    .contentShape(Rectangle())
+                    .draggable(DraggedApp.text(for: app)) {
+                        Label { Text(app.appName) } icon: { Image(nsImage: AppIcons.icon(for: app.bundleID)) }
+                            .padding(6)
+                    }
+                Menu(project?.name ?? "Assign") { projectChoices }
+                    .menuStyle(.borderlessButton)
+                    .frame(width: 110)
+                    .accessibilityLabel("Project for \(app.appName)")
+            }
+            .contextMenu { projectChoices }
         }
+    }
+
+    @ViewBuilder
+    private var projectChoices: some View {
+        ForEach(tracker.projects) { choice in
+            Toggle(choice.name, isOn: Binding(
+                get: { choice.id == project?.id },
+                set: { assign($0 ? choice.id : nil) }
+            ))
+        }
+        if project != nil {
+            Button("Remove from Project") { assign(nil) }
+        }
+        Divider()
+        Button("New Project…", action: newProject)
     }
 }
 
@@ -184,9 +320,7 @@ private struct ProjectRow: View {
                             .help(usage.title)
                         Spacer()
                         Text(usage.appName).lineLimit(1)
-                        Text(formatDuration(usage.seconds))
-                            .monospacedDigit()
-                            .frame(minWidth: 56, alignment: .trailing)
+                        Durations(seconds: usage.seconds, machineSeconds: usage.machineSeconds)
                     }
                     .foregroundStyle(.secondary)
                 }
@@ -196,9 +330,38 @@ private struct ProjectRow: View {
                 Label(total.project?.name ?? "Unassigned", systemImage: total.project == nil ? "questionmark.folder" : "folder")
                     .lineLimit(1)
                 Spacer()
-                Text(formatDuration(total.seconds)).monospacedDigit().foregroundStyle(.secondary)
+                Durations(seconds: total.seconds, machineSeconds: total.machineSeconds)
             }
         }
+    }
+}
+
+/// A total that is also the legend for its color in the chart.
+private struct ChartTotal: View {
+    let name: String
+    let seconds: TimeInterval
+    let color: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(color).frame(width: 10, height: 10)
+            Text(formatDuration(seconds)).font(.title.bold())
+            Text(name).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One part of a stacked bar: rounded only at the top of the bar, with a gap to the part below.
+private struct BarPart: Shape {
+    var isTop: Bool
+    var hasPartBelow: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var part = rect
+        if hasPartBelow { part.size.height = max(0, rect.height - 2) }
+        let radius: CGFloat = isTop ? 4 : 0
+        return UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius).path(in: part)
     }
 }
 
@@ -207,11 +370,20 @@ private struct ActivityChart: View {
     let period: Period
     @ViewState private var hoveredDate: Date?
 
-    private static let barColor = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            ? NSColor(srgbRed: 0x33 / 255, green: 0x8C / 255, blue: 0xED / 255, alpha: 1)
-            : NSColor(srgbRed: 0x25 / 255, green: 0x7D / 255, blue: 0xE0 / 255, alpha: 1)
-    })
+    static let activeColor = color(light: 0x257DE0, dark: 0x338CED)
+    static let machineColor = color(light: 0xF47230, dark: 0xE76624)
+
+    private static func color(light: Int, dark: Int) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(
+                srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
+                green: CGFloat(hex >> 8 & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        })
+    }
 
     private var hovered: Report.Bucket? {
         guard let hoveredDate else { return nil }
@@ -222,24 +394,19 @@ private struct ActivityChart: View {
     private var secondsPerUnit: Double { period == .day ? 60 : 3600 }
 
     private var top: Double {
-        if period == .day { return 60 }
-        let longest = report.buckets.map(\.seconds).max() ?? 0
+        let longest = report.buckets.map { $0.seconds + $0.machineSeconds }.max() ?? 0
+        // Two Macs used in the same hour can add up to more than 60 minutes.
+        if period == .day { return max(60, (longest / 60 / 30).rounded(.up) * 30) }
         return max(4, (longest / 3600 / 2).rounded(.up) * 2)
     }
 
     var body: some View {
         Chart {
             ForEach(report.buckets) { bucket in
-                BarMark(
-                    x: .value("Time", bucket.interval.start, unit: period == .day ? .hour : .day),
-                    y: .value("Active", bucket.seconds / secondsPerUnit),
-                    width: .fixed(period == .day ? 14 : 24)
-                )
-                .foregroundStyle(Self.barColor)
-                .opacity(hovered == nil || hovered?.id == bucket.id ? 1 : 0.45)
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4))
-                .accessibilityLabel(label(for: bucket))
-                .accessibilityValue(formatDuration(bucket.seconds))
+                bar(bucket, "active", from: 0, seconds: bucket.seconds, color: Self.activeColor,
+                    shape: BarPart(isTop: bucket.machineSeconds == 0, hasPartBelow: false))
+                bar(bucket, "machine", from: bucket.seconds, seconds: bucket.machineSeconds, color: Self.machineColor,
+                    shape: BarPart(isTop: true, hasPartBelow: bucket.seconds > 0))
             }
             if let hovered {
                 RuleMark(x: .value("Time", hovered.interval.start, unit: period == .day ? .hour : .day))
@@ -276,6 +443,23 @@ private struct ActivityChart: View {
         }
     }
 
+    private func bar(
+        _ bucket: Report.Bucket, _ name: String, from start: TimeInterval, seconds: TimeInterval,
+        color: Color, shape: BarPart
+    ) -> some ChartContent {
+        BarMark(
+            x: .value("Time", bucket.interval.start, unit: period == .day ? .hour : .day),
+            yStart: .value("Start", start / secondsPerUnit),
+            yEnd: .value("End", (start + seconds) / secondsPerUnit),
+            width: .fixed(period == .day ? 14 : 24)
+        )
+        .foregroundStyle(color)
+        .opacity(hovered == nil || hovered?.id == bucket.id ? 1 : 0.45)
+        .clipShape(shape)
+        .accessibilityLabel(label(for: bucket))
+        .accessibilityValue("\(formatDuration(seconds)) \(name)")
+    }
+
     private func label(for bucket: Report.Bucket) -> String {
         period == .day
             ? (bucket.interval.start..<bucket.interval.end).formatted(date: .omitted, time: .shortened)
@@ -284,7 +468,10 @@ private struct ActivityChart: View {
 
     private func tooltip(_ bucket: Report.Bucket) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(formatDuration(bucket.seconds)).font(.callout.bold())
+            Text("\(formatDuration(bucket.seconds)) active").font(.callout.bold())
+            if bucket.machineSeconds > 0 {
+                Text("\(formatDuration(bucket.machineSeconds)) machine").font(.callout.bold())
+            }
             Text(label(for: bucket)).font(.caption).foregroundStyle(.secondary)
         }
         .padding(6)

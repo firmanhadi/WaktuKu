@@ -24,7 +24,7 @@ struct ProjectsEditor: View {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
             }
             HStack {
-                Text("If several projects match, the highest in the list gets the time.")
+                Text("If keywords from several projects match, the highest in the list gets the time.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -36,7 +36,7 @@ struct ProjectsEditor: View {
             }
         }
         .padding()
-        .frame(width: 620, height: 420)
+        .frame(width: 640, height: 480)
     }
 
     private var sidebar: some View {
@@ -80,10 +80,33 @@ struct ProjectsEditor: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                assignedApps(id)
             }
             .id(id)
         } else {
             ContentUnavailableView("Add a project with the + button", systemImage: "folder.badge.plus")
+        }
+    }
+
+    @ViewBuilder
+    private func assignedApps(_ id: Project.ID) -> some View {
+        let apps = binding(id, \.apps, default: [])
+        if !apps.wrappedValue.isEmpty {
+            Text("Assigned apps, used when no keyword matches")
+            ScrollView {
+                ForEach(apps.wrappedValue, id: \.self) { bundleID in
+                    HStack {
+                        Text(AppIcons.name(for: bundleID)).lineLimit(1)
+                        Spacer()
+                        Button { apps.wrappedValue.removeAll { $0 == bundleID } } label: {
+                            Image(systemName: "xmark.circle")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(AppIcons.name(for: bundleID))")
+                    }
+                }
+            }
+            .frame(height: 80)
         }
     }
 
