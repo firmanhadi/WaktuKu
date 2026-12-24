@@ -298,6 +298,93 @@ func keywordMatching(keyword: String, title: String, expected: Bool) {
     #expect(try seconds(store) == ["test.editor": 10])
 }
 
+private var utc: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    calendar.firstWeekday = 2
+    return calendar
+}
+
+private func day(_ text: String) -> Date { try! Date(text + "T00:00:00Z", strategy: .iso8601) }
+
+@Test(arguments: [
+    (StatsRange.Preset.past7Days, "2026-12-18", "2026-12-25", "2026-12-11"),
+    (.today, "2026-12-24", "2026-12-25", "2026-12-23"),
+    (.yesterday, "2026-12-23", "2026-12-24", "2026-12-22"),
+    (.thisWeek, "2026-12-21", "2026-12-28", "2026-12-14"),
+    (.lastWeek, "2026-12-14", "2026-12-21", "2026-12-07"),
+    (.thisMonth, "2026-12-01", "2027-01-01", "2026-11-01"),
+    (.lastMonth, "2026-11-01", "2026-12-01", "2026-10-01"),
+    (.thisQuarter, "2026-10-01", "2027-01-01", "2026-07-01"),
+    (.thisYear, "2026-01-01", "2027-01-01", "2025-01-01"),
+])
+func statsRanges(preset: StatsRange.Preset, start: String, end: String, previousStart: String) {
+    let range = StatsRange(preset, now: day("2026-12-24").addingTimeInterval(80_000), calendar: utc)
+    #expect(range.interval == DateInterval(start: day(start), end: day(end)))
+    let previous = range.shifted(by: -1, calendar: utc)
+    #expect(previous.interval == DateInterval(start: day(previousStart), end: day(start)))
+    #expect(previous.preset == nil)
+    #expect(previous.shifted(by: 1, calendar: utc).interval == range.interval)
+}
+
+@Test func pickedDatesIncludeBothDays() {
+    let range = StatsRange(from: day("2026-03-03"), through: day("2026-03-01"), calendar: utc)
+    #expect(range.interval == DateInterval(start: day("2026-03-01"), end: day("2026-03-04")))
+    #expect(range.lastDay(calendar: utc) == day("2026-03-03"))
+    #expect(range.shifted(by: 1, calendar: utc).interval.start == day("2026-03-04"))
+}
+
+@Test func statsSplitTimeByHourDayAndProject() throws {
+    let store = try ActivityStore(path: ":memory:")
+    let work = Project(name: "Work", keywords: ["a.txt"])
+    try store.saveProjects([work])
+    let monday = day("2026-12-21")
+    // Starts before the range, crosses midnight into Tuesday.
+    _ = try store.insert(browser, .active, from: monday.addingTimeInterval(-600), to: monday.addingTimeInterval(600))
+    _ = try store.insert(editor, .active, from: monday.addingTimeInterval(82_800), to: monday.addingTimeInterval(88_200))
+    _ = try store.insert(editor, .machine, from: monday.addingTimeInterval(90_000), to: monday.addingTimeInterval(90_100))
+
+    // Wednesday has begun, so three of the seven days count for the averages.
+    let week = DateInterval(start: monday, end: day("2026-12-28"))
+    let stats = try Stats(store: store, interval: week, now: day("2026-12-23").addingTimeInterval(60), calendar: utc)
+    #expect(stats.total == 6000)
+    #expect(stats.machineTotal == 100)
+    #expect(stats.dailyAverage == 2000)
+    #expect(stats.weekdays == [0, 4200, 1800, 0, 0, 0, 0])
+    #expect(stats.hours[0] == 800)
+    #expect(stats.hours[23] == 1200)
+    #expect(stats.hours.reduce(0, +) == 2000)
+    #expect(stats.apps.map(\.seconds) == [5400, 600])
+    #expect(stats.projects.map { $0.project?.name } == ["Work", nil])
+    #expect(stats.projects.map(\.machineSeconds) == [100, 0])
+    #expect(stats.buckets.count == 7)
+    #expect(stats.buckets[0].projects == [work.id: 3600, nil: 600])
+    #expect(stats.buckets[1].projects == [work.id: 1800])
+}
+
+@Test func statsAgreeWithReportsAcrossDaylightSaving() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Amsterdam")!
+    let store = try ActivityStore(path: ":memory:")
+    let start = calendar.date(from: DateComponents(year: 2026, month: 3, day: 1))!
+    for index in 0..<2000 {
+        let begin = start.addingTimeInterval(Double(index) * 1700)
+        _ = try store.insert(index % 3 == 0 ? editor : browser, .active, from: begin, to: begin.addingTimeInterval(1000))
+    }
+    let april = calendar.date(from: DateComponents(year: 2026, month: 4, day: 1))!
+    let stats = try Stats(store: store, interval: DateInterval(start: start, end: april), now: april, calendar: calendar)
+    #expect(stats.buckets.count == 31)
+    for bucket in stats.buckets {
+        #expect(abs(bucket.total - (try store.totalSeconds(in: bucket.interval).active)) < 0.001)
+    }
+    #expect(abs(stats.hours.reduce(0, +) * 31 - stats.total) < 0.001)
+
+    let year = StatsRange(.thisYear, now: april, calendar: calendar).interval
+    let yearly = try Stats(store: store, interval: year, now: april, calendar: calendar)
+    #expect(yearly.buckets.count == 12)
+    #expect(abs(yearly.total - (try store.totalSeconds(in: year).active)) < 0.001)
+}
+
 @Test func durationsAreReadable() {
     #expect(formatDuration(0) == "0m")
     #expect(formatDuration(30) == "<1m")

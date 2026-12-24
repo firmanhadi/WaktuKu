@@ -97,10 +97,7 @@ public final class ProjectClassifier {
 
     /// Longest first, with unassigned time last.
     public func totals(_ usages: [Usage]) -> [ProjectTotal] {
-        Dictionary(grouping: usages) { usage in
-            usage.importedProject.flatMap { positions[$0] }
-                ?? index(Key(bundleID: usage.bundleID, appName: usage.appName, title: usage.title))
-        }
+        Dictionary(grouping: usages, by: position)
             .map { index, usages in
                 ProjectTotal(
                     project: index.map { projects[$0] },
@@ -116,6 +113,12 @@ public final class ProjectClassifier {
                 return (b.seconds, b.machineSeconds, a.project?.name ?? "")
                     < (a.seconds, a.machineSeconds, b.project?.name ?? "")
             }
+    }
+
+    /// The project's place in the list, or nil for unassigned time.
+    func position(of usage: Usage) -> Int? {
+        usage.importedProject.flatMap { positions[$0] }
+            ?? index(Key(bundleID: usage.bundleID, appName: usage.appName, title: usage.title))
     }
 
     private func index(_ key: Key) -> Int? {

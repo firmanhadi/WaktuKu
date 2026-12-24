@@ -352,8 +352,22 @@ private struct ChartTotal: View {
     }
 }
 
+extension Color {
+    init(light: Int, dark: Int) {
+        self.init(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(
+                srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
+                green: CGFloat(hex >> 8 & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        })
+    }
+}
+
 /// One part of a stacked bar: rounded only at the top of the bar, with a gap to the part below.
-private struct BarPart: Shape {
+struct BarPart: Shape {
     var isTop: Bool
     var hasPartBelow: Bool
 
@@ -370,20 +384,8 @@ private struct ActivityChart: View {
     let period: Period
     @ViewState private var hoveredDate: Date?
 
-    static let activeColor = color(light: 0x257DE0, dark: 0x338CED)
-    static let machineColor = color(light: 0xF47230, dark: 0xE76624)
-
-    private static func color(light: Int, dark: Int) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-            return NSColor(
-                srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
-                green: CGFloat(hex >> 8 & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255,
-                alpha: 1
-            )
-        })
-    }
+    static let activeColor = ProjectColors.palette[0]
+    static let machineColor = ProjectColors.palette[1]
 
     private var hovered: Report.Bucket? {
         guard let hoveredDate else { return nil }

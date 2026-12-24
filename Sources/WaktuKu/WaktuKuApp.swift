@@ -22,9 +22,13 @@ struct WaktuKuApp: App {
         .menuBarExtraStyle(.window)
 
         Window("WaktuKu", id: "dashboard") {
-            DashboardView().environmentObject(tracker)
+            TabView {
+                DashboardView().tabItem { Text("Activity") }
+                StatsView().tabItem { Text("Stats") }
+            }
+            .environmentObject(tracker)
         }
-        .defaultSize(width: 800, height: 680)
+        .defaultSize(width: 900, height: 760)
 
         Window("GitHub Sync", id: "sync") {
             SyncView().environmentObject(sync)

@@ -22,8 +22,16 @@ codesign --verify --strict "$app"
 echo "Built $app"
 
 if [[ "${1:-}" == "--install" ]]; then
+    # Opening the app would otherwise only bring the running old version forward.
+    if pkill -x -U "$UID" WaktuKu; then
+        for _ in {1..50}; do
+            pgrep -x -U "$UID" WaktuKu > /dev/null || break
+            sleep 0.2
+        done
+    fi
     mkdir -p "$HOME/Applications"
     rm -rf "$HOME/Applications/WaktuKu.app"
     ditto "$app" "$HOME/Applications/WaktuKu.app"
-    echo "Installed $HOME/Applications/WaktuKu.app"
+    open "$HOME/Applications/WaktuKu.app"
+    echo "Installed and opened $HOME/Applications/WaktuKu.app"
 fi

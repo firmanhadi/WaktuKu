@@ -8,6 +8,7 @@ A small, private time tracker for the macOS menu bar. It records which app and w
 - Leaves out idle time, sleep, and time when the screen is locked
 - Counts **machine time** separately: an app that keeps processing or downloading while you are away
 - Shows a day by hour and a week by day, with a breakdown per app and window title
+- Shows stats for any dates: time per project, average weekday and hour, and your most used apps
 - Sorts time into projects by app and by keywords
 - Restores and combines your history on several Macs through a private GitHub repository (optional)
 - Pause, idle limit, and launch at login from the menu bar
@@ -17,8 +18,7 @@ A small, private time tracker for the macOS menu bar. It records which app and w
 Needs macOS 14 or later and the Swift command line tools (`xcode-select --install`). Xcode is not needed.
 
 ```sh
-scripts/build.sh --install   # installs to ~/Applications
-open ~/Applications/WaktuKu.app
+scripts/build.sh --install   # installs to ~/Applications and opens it, replacing a running older version
 ```
 
 Without `--install`, the app stays in `~/Library/Caches/WaktuKu-build`.
@@ -45,6 +45,14 @@ For apps you use in several projects, such as a browser, add keywords: click **E
 - When keywords from several projects match, the project highest in the list gets the time.
 
 Rules apply when a report is shown, so they also sort time you have already recorded. Anything that matches no project is listed under **Unassigned**.
+
+## Stats
+
+The **Stats** tab of the dashboard covers any dates: choose a preset such as **Past 30 Days**, or pick the first and last day. The arrows go to the dates before and after.
+
+- Averages count every day that has begun, also days without activity.
+- The chart shows days, weeks or months, depending on how many dates you choose.
+- The eight largest projects have their own color. The rest are shown together as **Other projects**.
 
 ## Machine time
 

@@ -172,7 +172,7 @@ public final class ActivityStore {
     private static let notEmpty = "HAVING seconds > 0 OR machine > 0"
     private static let longestFirst = "ORDER BY seconds DESC, machine DESC"
     // The lower limit for the start changes no result, but lets SQLite skip everything older.
-    private static let overlaps = "started_at < ?2 AND ended_at > ?1 AND started_at >= ?1 - \(maxSegmentLength)"
+    static let overlaps = "started_at < ?2 AND ended_at > ?1 AND started_at >= ?1 - \(maxSegmentLength)"
 
     public func totalSeconds(in interval: DateInterval) throws -> (active: TimeInterval, machine: TimeInterval) {
         // Without matching rows the sums are NULL, which reads as 0.

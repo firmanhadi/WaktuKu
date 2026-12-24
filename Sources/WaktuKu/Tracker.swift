@@ -211,7 +211,7 @@ final class Tracker: ObservableObject {
     // MARK: Storage location
 
     /// Window titles are private, so only this user may read the folder.
-    static func databaseURL() throws -> URL {
+    nonisolated static func databaseURL() throws -> URL {
         if let path = ProcessInfo.processInfo.environment["WAKTUKU_DB"] {
             return URL(fileURLWithPath: path)
         }
