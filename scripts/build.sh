@@ -16,10 +16,17 @@ mkdir -p "$app/Contents/MacOS"
 cp "$build/release/release/WaktuKu" "$app/Contents/MacOS/WaktuKu"
 cp "$repo/Support/Info.plist" "$app/Contents/Info.plist"
 
-# "-" is an ad-hoc signature: macOS forgets the Accessibility permission after each rebuild.
-codesign --force --sign "${WAKTUKU_SIGN_ID:--}" "$app"
+# With the same certificate every time, macOS keeps the Accessibility permission after a rebuild. A self-signed
+# certificate is not listed as valid, so don't ask for valid ones only (-v). The hash is unique; names may not be.
+identity="${WAKTUKU_SIGN_ID:-$(security find-identity -p codesigning | awk '/"WaktuKu"/ && !id { id = $2 } END { print id }')}"
+codesign --force --sign "${identity:--}" "$app"
 codesign --verify --strict "$app"
 echo "Built $app"
+if [[ -z "$identity" ]]; then
+    echo "No certificate named WaktuKu found: allow Accessibility access again after installing. See Permissions in README.md."
+else
+    echo "Signed with certificate ${WAKTUKU_SIGN_ID:-WaktuKu}"
+fi
 
 if [[ "${1:-}" == "--install" ]]; then
     # Opening the app would otherwise only bring the running old version forward.

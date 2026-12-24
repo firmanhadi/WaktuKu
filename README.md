@@ -106,11 +106,16 @@ Import on one Mac only, because Timing's database already contains your other sy
 
 Window titles need **System Settings > Privacy & Security > Accessibility**. App times work without it.
 
-By default the app gets an ad-hoc signature, so macOS asks for this permission again after every rebuild. To avoid that, create a self-signed code signing certificate in Keychain Access (**Certificate Assistant > Create a Certificate**, type **Code Signing**) and build with its name:
+Without a signing certificate, macOS treats every rebuild as a new app and window titles stop being recorded, even though the switch still looks on. Remove WaktuKu from the list and allow it again.
 
-```sh
-WAKTUKU_SIGN_ID="My Certificate" scripts/build.sh --install
-```
+To avoid that, create a free certificate once:
+
+1. Open **Keychain Access** and choose **Keychain Access > Certificate Assistant > Create a Certificate…**
+2. Name it `WaktuKu`, choose **Self-Signed Root** and the certificate type **Code Signing**, and click **Create**.
+3. Run `scripts/build.sh --install`. If macOS asks whether codesign may use the key, enter your Mac password and choose **Always Allow**.
+4. Remove WaktuKu from the Accessibility list and allow it one last time.
+
+The certificate is valid for one year; after that, create a new one and allow access again. The build script finds the certificate by its name. To use another one, set `WAKTUKU_SIGN_ID` to its name.
 
 ## Your data
 
