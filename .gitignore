@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+.swiftpm/
+.lean-ctx/
+*.app
+*.db
+*.db-shm
+*.db-wal
