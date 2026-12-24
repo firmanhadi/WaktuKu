@@ -44,7 +44,7 @@ For apps you use in several projects, such as a browser, add keywords: click **E
 - Keywords win over the app's project.
 - When keywords from several projects match, the project highest in the list gets the time. If a project inside it matches too, that one gets it.
 
-In the same window you can put a project inside another one. Its time then also counts for the project around it. The **Rating** of a project, from very unproductive to very productive, is used for the productivity score. It does not carry over to the projects inside it.
+In the same window you can put a project inside another one. Its time then also counts for the project around it. Its **Productivity**, from 0% (very unproductive) through 50% (neutral) to 100% (very productive), is used for the productivity score. It does not carry over to the projects inside it.
 
 Rules apply when a report is shown, so they also sort time you have already recorded. Anything that matches no project is listed under **Unassigned**.
 

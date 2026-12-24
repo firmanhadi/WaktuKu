@@ -9,10 +9,6 @@ struct ProjectsEditor: View {
     @ViewState private var selection: Project.ID?
     @ViewState private var errorMessage: String?
 
-    private static let ratings: [(value: Double, name: String)] = [
-        (1, "Very productive"), (0.5, "Productive"), (0, "Neutral"), (-0.5, "Unproductive"), (-1, "Very unproductive"),
-    ]
-
     init(projects: [Project]) {
         _projects = ViewState(initialValue: projects.inTreeOrder())
         _selection = ViewState(initialValue: projects.first?.id)
@@ -86,9 +82,13 @@ struct ProjectsEditor: View {
                             .tag(Project.ID?.some(choice.id))
                     }
                 }
-                Picker("Rating", selection: binding(id, \.productivity, default: 0)) {
-                    ForEach(Self.ratings, id: \.value) { Text($0.name).tag($0.value) }
+                HStack {
+                    Slider(value: rating(of: id), in: 0...100, step: 5) { Text("Productivity") }
+                    Text("\(Int(rating(of: id).wrappedValue))%")
+                        .monospacedDigit()
+                        .frame(width: 44, alignment: .trailing)
                 }
+                .help("0% is very unproductive, 50% neutral and 100% very productive.")
                 Text("Keywords, one per line")
                 TextEditor(text: keywordText(id))
                     .font(.body)
@@ -153,6 +153,15 @@ struct ProjectsEditor: View {
                 parent.wrappedValue = $0
                 projects = projects.inTreeOrder()
             }
+        )
+    }
+
+    /// In percent, like the score in the stats.
+    private func rating(of id: Project.ID) -> Binding<Double> {
+        let productivity = binding(id, \.productivity, default: 0)
+        return Binding(
+            get: { ((productivity.wrappedValue + 1) * 50).rounded() },
+            set: { productivity.wrappedValue = $0 / 50 - 1 }
         )
     }
 
