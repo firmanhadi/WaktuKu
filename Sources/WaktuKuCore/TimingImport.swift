@@ -21,6 +21,7 @@ public struct TimingImportResult: Equatable, Sendable {
     public var seconds: TimeInterval
     /// How many projects WaktuKu did not have yet.
     public var newProjects: Int
+    public var manualEntries: Int
     /// Nil if there was nothing to import.
     public var interval: DateInterval?
 }
@@ -35,12 +36,12 @@ extension ActivityStore {
 
     public enum TimingImportState: Sendable {
         case none
-        /// Made by a version that did not import devices, project groups and ratings yet.
+        /// Made by a version that did not import everything yet, such as devices or manual time entries.
         case outdated
         case current
     }
 
-    private static let timingImportVersion = "2"
+    private static let timingImportVersion = "3"
 
     public func timingImportState() throws -> TimingImportState {
         switch try setting(.timingImported) {
@@ -50,7 +51,7 @@ extension ActivityStore {
         }
     }
 
-    /// Copies apps, window titles, times and projects up to the moment WaktuKu began recording on this Mac, because after
+    /// Copies apps, window titles, times, manual entries and projects up to the moment WaktuKu began recording on this Mac, because after
     /// that both apps recorded the same time. Timing's database is opened read-only.
     public func importTiming(from file: URL = timingDatabase) throws -> TimingImportResult {
         try importTiming(from: file, machineID: SyncEngine.hardwareID())
@@ -123,6 +124,10 @@ extension ActivityStore {
             )
             start = end
         }
+        let manualEntries = try importTimingEntries(
+            to: device, projects: Dictionary(uniqueKeysWithValues: projects.map { ($0.timingID, $0.id) }),
+            until: recordingBegan
+        )
         let newProjects = try transaction {
             let added = try addProjects(projects, apps: appProjects)
             try set(Self.timingImportVersion, for: .timingImported)
@@ -143,12 +148,101 @@ extension ActivityStore {
                 activities: count,
                 seconds: sqlite3_column_double($0, 1),
                 newProjects: newProjects,
+                manualEntries: manualEntries,
                 interval: count == 0 ? nil : DateInterval(
                     start: Date(timeIntervalSince1970: sqlite3_column_double($0, 2)),
                     end: Date(timeIntervalSince1970: sqlite3_column_double($0, 3))
                 )
             )
         }[0]
+    }
+
+    // MARK: Manual time entries
+
+    /// Most entries cover time that was also recorded automatically. That time keeps its apps and window titles, but
+    /// moves to the entry's project, so nothing is counted twice. Only the gaps are added. Returns how many entries
+    /// there were.
+    private func importTimingEntries(to device: String, projects: [Int64: Project.ID], until limit: Double) throws -> Int {
+        let entries = try query(
+            """
+            SELECT startDate, endDate, COALESCE(projectID, 0), COALESCE(title, ''), COALESCE(notes, '')
+            FROM timing.TaskActivity
+            WHERE NOT isDeleted AND NOT COALESCE(isRunning, 0) AND endDate > startDate AND startDate < ?
+            ORDER BY startDate, endDate
+            """,
+            [.double(limit)]
+        ) {
+            (
+                start: sqlite3_column_double($0, 0), end: min(sqlite3_column_double($0, 1), limit),
+                project: projects[sqlite3_column_int64($0, 2)]?.uuidString ?? "",
+                name: [Self.text($0, 3), Self.text($0, 4)].filter { !$0.isEmpty }.joined(separator: " – ")
+            )
+        }
+        try transaction {
+            var covered = -Double.infinity
+            for entry in entries {
+                // Where entries overlap, the first one counts.
+                let start = max(entry.start, covered)
+                guard start < entry.end else { continue }
+                covered = entry.end
+                try split(device, at: start)
+                try split(device, at: entry.end)
+                try run(
+                    """
+                    UPDATE segment SET entry = ?1, project = CASE ?2 WHEN '' THEN project ELSE ?2 END
+                    WHERE device = ?3 AND started_at >= ?4 AND started_at < ?5
+                    """,
+                    [.text(entry.name), .text(entry.project), .text(device), .double(start), .double(entry.end)]
+                )
+                let recorded = try query(
+                    """
+                    SELECT started_at, ended_at FROM segment
+                    WHERE device = ? AND started_at >= ? AND started_at < ? ORDER BY started_at
+                    """,
+                    [.text(device), .double(start), .double(entry.end)]
+                ) { (start: sqlite3_column_double($0, 0), end: sqlite3_column_double($0, 1)) }
+                var time = start
+                for gapEnd in recorded + [(start: entry.end, end: entry.end)] {
+                    // Shorter gaps are only the time between two samples.
+                    if gapEnd.start - time >= 1 {
+                        try addManualTime(entry.name, project: entry.project, device, from: time, to: gapEnd.start)
+                    }
+                    time = max(time, gapEnd.end)
+                }
+            }
+        }
+        return entries.count
+    }
+
+    private func addManualTime(
+        _ name: String, project: String, _ device: String, from start: Double, to end: Double
+    ) throws {
+        var start = start
+        while start < end {
+            let next = min(end, start + Double(Self.maxSegmentLength))
+            try run(
+                """
+                INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, device, project, source)
+                VALUES (?, ?, 'manual-entry', 'Manual entry', ?, ?, ?, 'Manual entry')
+                """,
+                [.double(start), .double(next), .text(name), .text(device), .text(project)]
+            )
+            start = next
+        }
+    }
+
+    /// Cuts segments in two, so that none crosses this moment.
+    private func split(_ device: String, at time: Double) throws {
+        let crossing = "device = ?1 AND started_at < ?2 AND ended_at > ?2 AND started_at >= ?2 - \(Self.maxSegmentLength)"
+        try run(
+            """
+            INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, kind, device, project, source, entry)
+            SELECT ?2, ended_at, bundle_id, app_name, title, kind, device, project, source, entry
+            FROM segment WHERE \(crossing)
+            """,
+            [.text(device), .double(time)]
+        )
+        try run("UPDATE segment SET ended_at = ?2 WHERE \(crossing)", [.text(device), .double(time)])
     }
 
     // MARK: Projects
@@ -174,6 +268,8 @@ extension ActivityStore {
             SELECT id, COALESCE(parentID, 0), title, COALESCE(productivityScore, 0),
                 NOT isSample OR EXISTS (
                     SELECT 1 FROM timing.AppActivity WHERE projectID = candidate.id AND NOT isDeleted
+                ) OR EXISTS (
+                    SELECT 1 FROM timing.TaskActivity WHERE projectID = candidate.id AND NOT isDeleted
                 )
             FROM timing.Project AS candidate WHERE NOT isArchived
             ORDER BY COALESCE(parentID, 0), listPosition

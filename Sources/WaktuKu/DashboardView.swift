@@ -324,10 +324,10 @@ private struct ProjectRow: View {
                 ForEach(node.children) { ProjectRow(node: $0) }
                 ForEach(node.usages.prefix(50)) { usage in
                     HStack {
-                        Text(usage.title.isEmpty ? "(no title)" : usage.title)
+                        Text(usage.name ?? "(no title)")
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .help(usage.title)
+                            .help(usage.name ?? "")
                         Spacer()
                         Text(usage.appName).lineLimit(1)
                         Durations(seconds: usage.seconds, machineSeconds: usage.machineSeconds)

@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 public struct StatsFilter: Equatable, Sendable {
-    /// Every word has to be in the app name, window title or project name. Case and accents don't matter.
+    /// Every word has to be in the app name, window title, project name or name of a manual time entry. Case and accents don't matter.
     public var search = ""
     /// Device names. Empty for all devices.
     public var devices: Set<String> = []
@@ -83,6 +83,7 @@ public struct Stats: Equatable, Sendable {
         var appName: String
         var title: String
         var project: String
+        var entry: String
     }
 
     public init(
@@ -152,7 +153,7 @@ public struct Stats: Equatable, Sendable {
 
             let start = max(row.start, interval.start.timeIntervalSince1970)
             let end = min(row.end, interval.end.timeIntervalSince1970)
-            let key = Key(bundleID: row.bundleID, appName: row.appName, title: row.title, project: row.project)
+            let key = Key(bundleID: row.bundleID, appName: row.appName, title: row.title, project: row.project, entry: row.entry)
             let owner: Owner
             if let known = owners[key] {
                 guard let known else { return }
@@ -160,12 +161,12 @@ public struct Stats: Equatable, Sendable {
             } else {
                 var usage = Usage(
                     bundleID: key.bundleID, appName: key.appName, title: key.title, seconds: 0,
-                    importedProject: UUID(uuidString: key.project)
+                    importedProject: UUID(uuidString: key.project), entry: key.entry
                 )
                 let project = classifier.position(of: usage)
                 if !words.isEmpty {
                     let name = project.map { projects[$0].name } ?? ""
-                    let text = ProjectClassifier.fold("\(key.appName)\n\(key.title)\n\(name)")
+                    let text = ProjectClassifier.fold("\(key.appName)\n\(key.title)\n\(name)\n\(key.entry)")
                     guard words.allSatisfy({ text.contains($0) }) else {
                         owners.updateValue(nil, forKey: key)
                         return
@@ -269,13 +270,14 @@ extension ActivityStore {
         var project: String
         var device: String
         var source: String
+        var entry: String
     }
 
     /// Oldest first, without keeping all of them in memory.
     func forEachSegment(in interval: DateInterval, _ body: (SegmentRow) -> Void) throws {
         _ = try query(
             """
-            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project, device, source
+            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project, device, source, entry
             FROM segment WHERE \(Self.overlaps) AND ended_at > started_at ORDER BY started_at
             """,
             [.date(interval.start), .date(interval.end)]
@@ -284,7 +286,7 @@ extension ActivityStore {
                 start: sqlite3_column_double($0, 0), end: sqlite3_column_double($0, 1),
                 bundleID: Self.text($0, 2), appName: Self.text($0, 3), title: Self.text($0, 4),
                 kind: sqlite3_column_int64($0, 5), project: Self.text($0, 6),
-                device: Self.text($0, 7), source: Self.text($0, 8)
+                device: Self.text($0, 7), source: Self.text($0, 8), entry: Self.text($0, 9)
             ))
         }
     }

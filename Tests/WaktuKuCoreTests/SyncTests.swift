@@ -216,7 +216,7 @@ private struct Mac {
     #expect(SyncDay(name: "projects") == nil)
 }
 
-private func makeTimingDatabase(in folder: URL) throws -> URL {
+private func makeTimingDatabase(in folder: URL, entries: String? = nil) throws -> URL {
     let file = folder.appending(path: "Timing 50%.db")
     var db: OpaquePointer?
     #expect(sqlite3_open(file.path, &db) == SQLITE_OK)
@@ -227,6 +227,8 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
         CREATE TABLE Title (id INTEGER PRIMARY KEY, stringValue TEXT NOT NULL);
         CREATE TABLE AppActivity (id INTEGER PRIMARY KEY, startDate REAL, endDate REAL, applicationID INTEGER,
             titleID INTEGER, isDeleted BOOLEAN NOT NULL DEFAULT 0, projectID INTEGER, localDeviceID INTEGER DEFAULT 1);
+        CREATE TABLE TaskActivity (id INTEGER PRIMARY KEY, startDate REAL, endDate REAL, projectID INTEGER,
+            title TEXT, notes TEXT, isDeleted BOOLEAN NOT NULL DEFAULT 0, isRunning BOOLEAN);
         CREATE TABLE Device (localID INTEGER PRIMARY KEY, displayName TEXT);
         INSERT INTO Device VALUES (1, 'Laptop'), (2, 'iPhone');
         CREATE TABLE Project (id INTEGER PRIMARY KEY, title TEXT, parentID INTEGER, listPosition INTEGER,
@@ -248,6 +250,10 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
             (3533134061784078848, 1800000020, 1800000030, 1, NULL, 0, NULL);
         UPDATE AppActivity SET localDeviceID = 2 WHERE id = 6;
         """, nil, nil, nil) == SQLITE_OK)
+    if let entries {
+        let sql = "INSERT INTO TaskActivity (startDate, endDate, projectID, title, notes, isDeleted, isRunning) VALUES "
+        #expect(sqlite3_exec(db, sql + entries, nil, nil, nil) == SQLITE_OK)
+    }
     return file
 }
 
@@ -267,8 +273,10 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
         #expect(try mac.totals() == ["editor": 5, "zen": 800, "qgis": 70, "/bin/tool": 10])
     }
     #expect(try mac.store().timingImportState() == .current)
-    try mac.store().set("1", for: .timingImported)
-    #expect(try mac.store().timingImportState() == .outdated)
+    for version in ["1", "2"] {
+        try mac.store().set(version, for: .timingImported)
+        #expect(try mac.store().timingImportState() == .outdated)
+    }
     #expect(try mac.store().titleTotals(bundleID: "qgis", in: all).first == TitleTotal(title: "praktikum 3", seconds: 60))
     #expect(try Data(contentsOf: timing) == before)
 }
@@ -304,6 +312,45 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
         // Past time keeps its project; new time follows the app.
         #expect(totals.map { $0.project?.name } == ["Web", "Social", "teaching", nil])
         #expect(totals.map(\.seconds) == [407, 400, 60, 50])
+    }
+}
+
+@Test func manualEntriesMoveRecordedTimeAndFillGaps() throws {
+    let cloud = try Cloud()
+    let (one, two) = (try Mac("one", cloud), try Mac("two", cloud))
+    let timing = try makeTimingDatabase(in: cloud.folder, entries: """
+        (1799900030, 1799900065, 12, 'Rapat', NULL, 0, 0),
+        (1799900200, 1799900300, NULL, 'Seminar', 'Room 2', 0, 0),
+        (1799900250, 1799900320, 14, 'Call', NULL, 0, 0),
+        (1799900400, 1799900500, 12, 'Deleted', NULL, 1, 0),
+        (1799900400, 1799900500, 12, 'Running', NULL, 0, 1),
+        (1799910100, 1799910200, NULL, 'No project', NULL, 0, 0),
+        (1800000005, 1800009999, 12, 'After WaktuKu began', NULL, 0, 0)
+        """)
+    try one.record("editor", at: 0, seconds: 5)
+    for _ in 1...2 {
+        #expect(try one.store().importTiming(from: timing, machineID: "one", batchSize: 2).manualEntries == 4)
+        // Only the gaps add time: 880 seconds were recorded.
+        #expect(try one.totals() == ["editor": 5, "zen": 800, "qgis": 70, "/bin/tool": 10, "manual-entry": 120])
+    }
+
+    for mac in [one, two] {
+        try mac.engine.setUp(passphrase: passphrase)
+        _ = try mac.engine.sync()
+        let names = Dictionary(uniqueKeysWithValues: try mac.store().projects().map { ($0.id, $0.name) })
+        let found = try mac.store().usages(in: all).map { usage in
+            let project = usage.importedProject.flatMap { names[$0] } ?? "-"
+            return "\(usage.bundleID), \(usage.name ?? "-"), \(project), \(Int(usage.seconds))"
+        }
+        #expect(Set(found) == [
+            "editor, Title, -, 5",
+            "qgis, praktikum 3, Teaching, 30", "qgis, Rapat: praktikum 3, Web, 30", "qgis, -, -, 10",
+            "/bin/tool, Rapat, Web, 5", "/bin/tool, -, -, 5",
+            "zen, -, Web, 300", "zen, No project, Web, 100", "zen, -, Social, 400",
+            "manual-entry, Seminar – Room 2, -, 100", "manual-entry, Call, Unused sample, 20",
+        ])
+        let search = try Stats(store: mac.store(), interval: all, filter: StatsFilter(search: "rapat"))
+        #expect(search.total == 35)
     }
 }
 

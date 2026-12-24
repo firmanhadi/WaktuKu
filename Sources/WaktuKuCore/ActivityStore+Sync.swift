@@ -11,10 +11,11 @@ struct SyncSegment: Codable, Equatable {
     var kind: Int64
     var project: String?
     var source: String?
+    var entry: String?
 
     // Short names keep the files small.
     enum CodingKeys: String, CodingKey {
-        case start = "s", end = "e", bundleID = "b", appName = "a", title = "t", kind = "k", project = "p", source = "d"
+        case start = "s", end = "e", bundleID = "b", appName = "a", title = "t", kind = "k", project = "p", source = "d", entry = "n"
     }
 }
 
@@ -124,7 +125,7 @@ extension ActivityStore {
     func segments(of device: String, on day: SyncDay) throws -> [SyncSegment] {
         try query(
             """
-            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project, source FROM segment
+            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project, source, entry FROM segment
             WHERE device = ? AND started_at >= ? AND started_at < ? AND ended_at > started_at
             ORDER BY started_at, id
             """,
@@ -134,7 +135,8 @@ extension ActivityStore {
                 start: sqlite3_column_double($0, 0), end: sqlite3_column_double($0, 1),
                 bundleID: Self.text($0, 2), appName: Self.text($0, 3), title: Self.text($0, 4),
                 kind: sqlite3_column_int64($0, 5), project: Self.text($0, 6).isEmpty ? nil : Self.text($0, 6),
-                source: Self.text($0, 7).isEmpty ? nil : Self.text($0, 7)
+                source: Self.text($0, 7).isEmpty ? nil : Self.text($0, 7),
+                entry: Self.text($0, 8).isEmpty ? nil : Self.text($0, 8)
             )
         }
     }
@@ -153,13 +155,14 @@ extension ActivityStore {
             for segment in segments {
                 try run(
                     """
-                    INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, kind, device, project, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, kind, device, project, source, entry)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         .date(Date(timeIntervalSince1970: segment.start)), .date(Date(timeIntervalSince1970: segment.end)),
                         .text(segment.bundleID), .text(segment.appName), .text(segment.title), .int(segment.kind),
                         .text(device), .text(segment.project ?? ""), .text(segment.source ?? ""),
+                        .text(segment.entry ?? ""),
                     ]
                 )
             }

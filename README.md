@@ -54,7 +54,7 @@ The **Stats** tab of the dashboard covers any dates: choose a preset such as **P
 
 - Averages count every day that has begun, also days without activity.
 - The chart shows days, weeks or months, depending on how many dates you choose.
-- **Search** finds apps, window titles and projects that contain every word you type. All numbers then cover only what was found.
+- **Search** finds apps, window titles, projects and manual time entries that contain every word you type. All numbers then cover only what was found.
 - **Devices** limits everything to one or more devices.
 - **Productivity** is the average rating of your projects, weighted by time: 0% is very unproductive, 50% neutral, 100% very productive. Unassigned time counts as neutral.
 - The chart shows outermost projects and the projects directly inside them. The eight largest have their own color. The rest are shown together as **Other projects**.
@@ -96,8 +96,9 @@ If [Timing](https://timingapp.com) is installed, the WaktuKu menu offers **Impor
 
 - Imported: apps, window titles, times, device names, and projects with their groups and productivity ratings, up to the moment WaktuKu began recording on this Mac.
 - Past activities keep the project they had in Timing.
+- Manual time entries move the time they cover to their own project, and you can search for their names. Hours in which nothing was recorded are added as **Manual entry**.
 - Apps that spent at least 80% of the last year in one project are assigned to it, unless you already assigned them.
-- Not imported: manual time entries, website addresses and file paths, and Timing's rules.
+- Not imported: website addresses and file paths, and Timing's rules.
 
 Import on one Mac only, because Timing's database already contains your other synced devices.
 

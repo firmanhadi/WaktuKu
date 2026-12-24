@@ -267,7 +267,7 @@ struct StatsContent: View {
                 RankedList(title: "Matching window titles", rows: stats.matches.map { match in
                     RankedList.Row(
                         id: match.id.joined(separator: "\n"),
-                        name: match.title.isEmpty ? "(no title)" : match.title,
+                        name: match.name ?? "(no title)",
                         seconds: match.seconds, machineSeconds: match.machineSeconds,
                         icon: AppIcons.icon(for: match.bundleID)
                     )

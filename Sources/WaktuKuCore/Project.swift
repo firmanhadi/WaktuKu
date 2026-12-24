@@ -119,7 +119,15 @@ public struct Usage: Identifiable, Equatable, Sendable {
     public var machineSeconds: TimeInterval = 0
     /// The project this time had where it was imported from.
     public var importedProject: Project.ID?
-    public var id: [String] { [bundleID, appName, title, importedProject?.uuidString ?? ""] }
+    /// The name of the imported manual time entry that covers it.
+    public var entry = ""
+    public var id: [String] { [bundleID, appName, title, importedProject?.uuidString ?? "", entry] }
+
+    /// Nil if neither the window nor the time entry has a name.
+    public var name: String? {
+        let parts = [entry, title].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: ": ")
+    }
 }
 
 public struct ProjectTotal: Identifiable, Equatable, Sendable {

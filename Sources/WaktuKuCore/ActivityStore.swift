@@ -100,7 +100,9 @@ public final class ActivityStore {
         try addColumn("parent", "TEXT NOT NULL DEFAULT ''", to: "project")
         try addColumn("productivity", "REAL NOT NULL DEFAULT 0", to: "project")
         try execute("CREATE TABLE IF NOT EXISTS device_name (device TEXT PRIMARY KEY, name TEXT NOT NULL)")
-        try execute("PRAGMA user_version = 6")
+        // Added in version 7. The name of the manual time entry that covers imported time.
+        try addColumn("entry", "TEXT NOT NULL DEFAULT ''", to: "segment")
+        try execute("PRAGMA user_version = 7")
     }
 
     private func addColumn(_ column: String, _ definition: String, to table: String) throws {
@@ -226,16 +228,16 @@ public final class ActivityStore {
     public func usages(in interval: DateInterval) throws -> [Usage] {
         try query(
             """
-            SELECT bundle_id, app_name, title, \(Self.columns), project
+            SELECT bundle_id, app_name, title, \(Self.columns), project, entry
             FROM segment WHERE \(Self.overlaps)
-            GROUP BY bundle_id, app_name, title, project \(Self.notEmpty)
+            GROUP BY bundle_id, app_name, title, project, entry \(Self.notEmpty)
             """,
             [.date(interval.start), .date(interval.end)]
         ) {
             Usage(
                 bundleID: Self.text($0, 0), appName: Self.text($0, 1), title: Self.text($0, 2),
                 seconds: sqlite3_column_double($0, 3), machineSeconds: sqlite3_column_double($0, 4),
-                importedProject: UUID(uuidString: Self.text($0, 5))
+                importedProject: UUID(uuidString: Self.text($0, 5)), entry: Self.text($0, 6)
             )
         }
     }
