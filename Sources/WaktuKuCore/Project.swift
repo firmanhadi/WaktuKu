@@ -6,22 +6,42 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
     public var keywords: [String]
     /// Bundle IDs of the apps assigned to this project.
     public var apps: [String]
+    /// The project this one is inside of.
+    public var parentID: UUID?
+    /// From -1, unproductive, to 1, productive.
+    public var productivity: Double
 
-    public init(id: UUID = UUID(), name: String, keywords: [String] = [], apps: [String] = []) {
+    public init(
+        id: UUID = UUID(), name: String, keywords: [String] = [], apps: [String] = [],
+        parentID: UUID? = nil, productivity: Double = 0
+    ) {
         self.id = id
         self.name = name
         self.keywords = keywords
         self.apps = apps
+        self.parentID = parentID
+        self.productivity = productivity
+    }
+
+    /// Lists synced by older versions have no parents and ratings.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(UUID.self, forKey: .id),
+            name: try values.decode(String.self, forKey: .name),
+            keywords: try values.decode([String].self, forKey: .keywords),
+            apps: try values.decode([String].self, forKey: .apps),
+            parentID: try values.decodeIfPresent(UUID.self, forKey: .parentID),
+            productivity: try values.decodeIfPresent(Double.self, forKey: .productivity) ?? 0
+        )
     }
 
     /// Without surrounding spaces and empty keywords.
     var cleaned: Project {
-        Project(
-            id: id,
-            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            keywords: keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
-            apps: apps
-        )
+        var project = self
+        project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        project.keywords = keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return project
     }
 }
 
@@ -34,6 +54,59 @@ extension [Project] {
             if project.id == id { project.apps.append(bundleID) }
             return project
         }
+    }
+
+    /// Each project directly followed by the projects inside it. A parent that does not exist, or that would make
+    /// a circle, is removed.
+    public func inTreeOrder() -> [Project] {
+        let ids = Set(map(\.id))
+        let children = Dictionary(grouping: self) { project in project.parentID.flatMap { ids.contains($0) ? $0 : nil } }
+        var visited: Set<Project.ID> = []
+        var result: [Project] = []
+        func add(_ project: Project, parent: Project.ID?) {
+            guard visited.insert(project.id).inserted else { return }
+            var project = project
+            project.parentID = parent
+            result.append(project)
+            for child in children[project.id] ?? [] { add(child, parent: project.id) }
+        }
+        for project in children[nil] ?? [] { add(project, parent: nil) }
+        // Only circles are left.
+        for project in self { add(project, parent: nil) }
+        return result
+    }
+
+    /// From the outermost project to the project itself.
+    public func path(to id: Project.ID) -> [Project] {
+        var path: [Project] = []
+        var next: Project.ID? = id
+        while let current = next, !path.contains(where: { $0.id == current }),
+              let project = first(where: { $0.id == current }) {
+            path.insert(project, at: 0)
+            next = project.parentID
+        }
+        return path
+    }
+
+    /// The projects inside it move to where it was.
+    public func removing(_ id: Project.ID) -> [Project] {
+        let parent = first { $0.id == id }?.parentID
+        return filter { $0.id != id }.map { project in
+            var project = project
+            if project.parentID == id { project.parentID = parent }
+            return project
+        }.inTreeOrder()
+    }
+
+    /// Moves a project up or down among the projects with the same parent. Nil if it is already first or last.
+    public func moving(_ id: Project.ID, by offset: Int) -> [Project]? {
+        guard let index = firstIndex(where: { $0.id == id }) else { return nil }
+        let siblings = indices.filter { self[$0].parentID == self[index].parentID }
+        let target = siblings.firstIndex(of: index)! + offset
+        guard siblings.indices.contains(target) else { return nil }
+        var projects = self
+        projects.swapAt(index, siblings[target])
+        return projects.inTreeOrder()
     }
 }
 
@@ -59,7 +132,45 @@ public struct ProjectTotal: Identifiable, Equatable, Sendable {
     public var id: UUID? { project?.id }
 }
 
-/// Finds the project for an app and window title. The first project in the list with a matching keyword wins.
+/// A project with the time of all projects inside it.
+public struct ProjectNode: Identifiable, Equatable, Sendable {
+    /// Nil for time that matches no project.
+    public var project: Project?
+    public var seconds: TimeInterval
+    public var machineSeconds: TimeInterval
+    /// Only what belongs to the project itself.
+    public var usages: [Usage]
+    public var children: [ProjectNode]
+    public var id: UUID? { project?.id }
+
+    /// Longest first, with unassigned time last. Projects without time are left out.
+    public static func tree(_ totals: [ProjectTotal], projects: [Project]) -> [ProjectNode] {
+        let totals = Dictionary(totals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let children = Dictionary(grouping: projects.inTreeOrder(), by: \.parentID)
+        func nodes(in parent: Project.ID?) -> [ProjectNode] {
+            (children[parent] ?? []).compactMap { project in
+                let own = totals[project.id]
+                let inside = nodes(in: project.id)
+                let node = ProjectNode(
+                    project: project,
+                    seconds: inside.reduce(own?.seconds ?? 0) { $0 + $1.seconds },
+                    machineSeconds: inside.reduce(own?.machineSeconds ?? 0) { $0 + $1.machineSeconds },
+                    usages: own?.usages ?? [], children: inside
+                )
+                return node.seconds > 0 || node.machineSeconds > 0 ? node : nil
+            }.sorted { ($1.seconds, $1.machineSeconds) < ($0.seconds, $0.machineSeconds) }
+        }
+        let unassigned = totals[nil].map {
+            ProjectNode(
+                project: nil, seconds: $0.seconds, machineSeconds: $0.machineSeconds, usages: $0.usages, children: []
+            )
+        }
+        return nodes(in: nil) + (unassigned.map { [$0] } ?? [])
+    }
+}
+
+/// Finds the project for an app and window title. The first project in the list with a matching keyword wins, unless
+/// a project inside it matches too.
 /// Without a matching keyword, it is the project the app is assigned to. Imported time keeps the project it came
 /// with, as long as that project exists.
 ///
@@ -76,6 +187,7 @@ public final class ProjectClassifier {
     private let keywords: [[String]]
     private let appOwners: [String: Int]
     private let positions: [Project.ID: Int]
+    private let children: [Project.ID: [Int]]
     // The same titles come back every few seconds while the dashboard is open.
     private var cache: [Key: Int?] = [:]
 
@@ -85,6 +197,9 @@ public final class ProjectClassifier {
         positions = Dictionary(
             projects.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }
         )
+        children = Dictionary(grouping: projects.indices.filter { projects[$0].parentID != nil }) {
+            projects[$0].parentID!
+        }
         appOwners = Dictionary(
             projects.enumerated().flatMap { index, project in project.apps.map { ($0, index) } },
             uniquingKeysWith: { first, _ in first }
@@ -124,12 +239,19 @@ public final class ProjectClassifier {
     private func index(_ key: Key) -> Int? {
         if let known = cache[key] { return known }
         let text = Self.fold(key.appName + "\n" + key.title)
-        let index = keywords.firstIndex { $0.contains { Self.matches($0, in: text) } } ?? appOwners[key.bundleID]
+        func matches(_ index: Int) -> Bool { keywords[index].contains { Self.matches($0, in: text) } }
+        var index = projects.indices.first(where: matches)
+        // The list has no circles, but stop anyway if a caller passes one.
+        for _ in projects.indices {
+            guard let inside = index.flatMap({ children[projects[$0].id]?.first(where: matches) }) else { break }
+            index = inside
+        }
+        index = index ?? appOwners[key.bundleID]
         cache.updateValue(index, forKey: key)
         return index
     }
 
-    private static func fold(_ text: String) -> String {
+    static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 

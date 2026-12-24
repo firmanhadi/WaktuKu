@@ -385,6 +385,103 @@ func statsRanges(preset: StatsRange.Preset, start: String, end: String, previous
     #expect(abs(yearly.total - (try store.totalSeconds(in: year).active)) < 0.001)
 }
 
+@Test func projectsInsideProjects() throws {
+    let life = Project(name: "Life")
+    let web = Project(name: "Web", keywords: ["news"], parentID: life.id, productivity: -0.5)
+    let social = Project(name: "Social", keywords: ["feed"], parentID: web.id, productivity: -1)
+    let bank = Project(name: "Bank")
+    let store = try ActivityStore(path: ":memory:")
+    try store.saveProjects([social, bank, life, web])
+    // Each project comes right before the ones inside it.
+    #expect(try store.projects() == [bank, life, web, social])
+
+    let all = [bank, life, web, social]
+    #expect(all.path(to: social.id).map(\.name) == ["Life", "Web", "Social"])
+    #expect(all.moving(life.id, by: -1)?.map(\.name) == ["Life", "Web", "Social", "Bank"])
+    #expect(all.moving(web.id, by: -1) == nil)
+    let without = all.removing(web.id)
+    #expect(without.map(\.name) == ["Bank", "Life", "Social"])
+    #expect(without[2].parentID == life.id)
+
+    // The most deeply nested match wins, also when the outer project matches.
+    #expect(project(for: "News feed", all) == "Social")
+    #expect(project(for: "News", all) == "Web")
+}
+
+@Test func circularProjectsAreUntangled() {
+    var (a, b) = (Project(name: "A", keywords: ["x"]), Project(name: "B", keywords: ["x"]))
+    a.parentID = b.id
+    b.parentID = a.id
+    let fixed = [a, b].inTreeOrder()
+    #expect(fixed.map(\.name) == ["A", "B"])
+    #expect(fixed.map(\.parentID) == [nil, a.id])
+    #expect(project(for: "x", [a, b]) != nil)
+}
+
+@Test func projectListsFromOlderVersionsCanBeRead() throws {
+    let json = #"{"id":"79A9BC7D-ECCB-4F5A-AF32-B4E1B8A677B7","name":"Old","keywords":["a"],"apps":["b"]}"#
+    let project = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+    #expect(project.name == "Old" && project.keywords == ["a"] && project.apps == ["b"])
+    #expect(project.parentID == nil && project.productivity == 0)
+}
+
+@Test func statsForNestedRatedProjectsWithFilters() throws {
+    let store = try ActivityStore(path: ":memory:")
+    let life = Project(name: "Life")
+    let web = Project(name: "Web", keywords: ["news"], parentID: life.id, productivity: -0.5)
+    let social = Project(name: "Social", keywords: ["feed"], parentID: web.id, productivity: -1)
+    let work = Project(name: "Work", keywords: ["a.txt"], parentID: life.id, productivity: 1)
+    try store.saveProjects([life, web, social, work])
+    let monday = day("2026-12-21")
+    func add(_ title: String, _ hour: Double, _ seconds: Double, _ device: String = "", _ source: String = "") throws {
+        let id = try store.insert(
+            Activity(bundleID: "app", appName: "Café", title: title), .active,
+            from: monday.addingTimeInterval(hour * 3600), to: monday.addingTimeInterval(hour * 3600 + seconds)
+        )
+        try store.run("UPDATE segment SET device = ?, source = ? WHERE id = ?", [.text(device), .text(source), .int(id)])
+    }
+    try store.setDeviceName("Laptop", for: "")
+    try add("a.txt", 9, 1000)
+    try add("News", 10, 400)
+    try add("My feed", 10.5, 200, "x-timing", "iPhone")
+    try add("Else", 11, 400, "x-timing", "Laptop")
+    let interval = DateInterval(start: monday, duration: 86400)
+    func stats(_ filter: StatsFilter = StatsFilter()) throws -> Stats {
+        try Stats(store: store, interval: interval, filter: filter, now: monday, calendar: utc)
+    }
+
+    let everything = try stats()
+    #expect(everything.total == 2000)
+    #expect(everything.projects.map { $0.project?.name } == ["Life", nil])
+    #expect(everything.projects[0].seconds == 1600)
+    #expect(everything.projects[0].children.map { $0.project?.name } == ["Work", "Web"])
+    #expect(everything.projects[0].children[1].seconds == 600)
+    // Social counts for Web in the chart.
+    #expect(everything.groups.map { $0.project?.name } == ["Work", "Web", nil])
+    #expect(everything.buckets[0].projects == [work.id: 1000, web.id: 600, nil: 400])
+    // 1000 - 0.5 * 400 - 200 = 600 of 2000 seconds.
+    #expect(abs(everything.productivity! - 0.65) < 1e-9)
+    #expect(everything.hourBalance[9] == 1000 && everything.hourBalance[10] == -400)
+    #expect(everything.weekdayBalance[1] == 600)
+    #expect(everything.deviceNames == ["iPhone", "Laptop"])
+    #expect(everything.matches.isEmpty)
+
+    let phone = try stats(StatsFilter(devices: ["iPhone"]))
+    #expect(phone.total == 200)
+    #expect(phone.deviceNames == ["iPhone", "Laptop"])
+    #expect(try stats(StatsFilter(devices: ["Laptop"])).total == 1800)
+
+    let search = try stats(StatsFilter(search: "cafe FEED"))
+    #expect(search.total == 200)
+    #expect(search.matches.map(\.title) == ["My feed"])
+    #expect(search.matches[0].seconds == 200)
+    #expect(try stats(StatsFilter(search: "work")).matches.map(\.title) == ["a.txt"])
+    #expect(try stats(StatsFilter(search: "nothing like this")).total == 0)
+
+    try store.saveProjects([Project(name: "Unrated")])
+    #expect(try stats().productivity == nil)
+}
+
 @Test func durationsAreReadable() {
     #expect(formatDuration(0) == "0m")
     #expect(formatDuration(30) == "<1m")

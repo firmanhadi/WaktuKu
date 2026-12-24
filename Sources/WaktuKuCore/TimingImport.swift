@@ -33,8 +33,21 @@ extension ActivityStore {
     /// Imported time is kept apart from recorded time, so that importing again can replace it.
     static func timingDevice(_ device: String) -> String { device + "-timing" }
 
-    public func hasImportedTiming() throws -> Bool {
-        try setting(.timingImported) != nil
+    public enum TimingImportState: Sendable {
+        case none
+        /// Made by a version that did not import devices, project groups and ratings yet.
+        case outdated
+        case current
+    }
+
+    private static let timingImportVersion = "2"
+
+    public func timingImportState() throws -> TimingImportState {
+        switch try setting(.timingImported) {
+        case nil: .none
+        case Self.timingImportVersion: .current
+        default: .outdated
+        }
     }
 
     /// Copies apps, window titles, times and projects up to the moment WaktuKu began recording on this Mac, because after
@@ -89,15 +102,17 @@ extension ActivityStore {
         )[0] {
             try run(
                 """
-                INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, kind, device, project)
+                INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, kind, device, project, source)
                 SELECT startDate, MIN(endDate, ?1, startDate + \(Self.maxSegmentLength)),
                     \(Self.timingBundleID),
                     COALESCE(app.title, app.bundleIdentifier, app.executable, 'Unknown'),
-                    COALESCE(title.stringValue, ''), 0, ?2, COALESCE(project.uuid, '')
+                    COALESCE(title.stringValue, ''), 0, ?2, COALESCE(project.uuid, ''),
+                    COALESCE(device.displayName, '')
                 FROM timing.AppActivity AS activity
                 JOIN timing.Application AS app ON app.id = activity.applicationID
                 LEFT JOIN timing.Title AS title ON title.id = activity.titleID
                 LEFT JOIN temp.timing_project AS project ON project.id = activity.projectID
+                LEFT JOIN timing.Device AS device ON device.localID = activity.localDeviceID
                 WHERE activity.id > ?3 AND activity.id <= ?4 AND NOT activity.isDeleted
                     AND endDate > startDate AND startDate < ?1
                     AND COALESCE(app.bundleIdentifier, '') NOT IN ('com.apple.loginwindow', 'com.apple.ScreenSaver.Engine')
@@ -110,7 +125,7 @@ extension ActivityStore {
         }
         let newProjects = try transaction {
             let added = try addProjects(projects, apps: appProjects)
-            try set("1", for: .timingImported)
+            try set(Self.timingImportVersion, for: .timingImported)
             // The next sync has to send days it already considered done.
             try run("DELETE FROM setting WHERE key = ?", [.text(Setting.exportedThrough.rawValue)])
             return added
@@ -142,35 +157,45 @@ extension ActivityStore {
         var timingID: Int64
         var parentID: Int64
         var name: String
+        var productivity: Double
         /// The WaktuKu project it becomes.
         var id: Project.ID
     }
 
     private static let timingBundleID = "COALESCE(app.bundleIdentifier, app.executable, app.title, 'Unknown')"
 
-    /// Projects with time of their own, and empty ones the user made. Groups such as "My Life" are left out,
-    /// because WaktuKu has no nested projects.
+    /// Projects with time, the ones the user made, and the groups that contain them.
     private func timingProjects() throws -> [TimingProject] {
         let existing = Dictionary(
             try projects().map { ($0.name.lowercased(), $0.id) }, uniquingKeysWith: { first, _ in first }
         )
-        return try query(
+        let all = try query(
             """
-            SELECT id, COALESCE(parentID, 0), title FROM timing.Project AS candidate
-            WHERE NOT isArchived AND (
-                EXISTS (SELECT 1 FROM timing.AppActivity WHERE projectID = candidate.id AND NOT isDeleted)
-                OR NOT isSample AND NOT EXISTS (SELECT 1 FROM timing.Project WHERE parentID = candidate.id)
-            )
+            SELECT id, COALESCE(parentID, 0), title, COALESCE(productivityScore, 0),
+                NOT isSample OR EXISTS (
+                    SELECT 1 FROM timing.AppActivity WHERE projectID = candidate.id AND NOT isDeleted
+                )
+            FROM timing.Project AS candidate WHERE NOT isArchived
             ORDER BY COALESCE(parentID, 0), listPosition
             """, []
         ) {
             let id = sqlite3_column_int64($0, 0)
             let name = Self.text($0, 2).trimmingCharacters(in: .whitespacesAndNewlines)
-            return TimingProject(
+            let project = TimingProject(
                 timingID: id, parentID: sqlite3_column_int64($0, 1), name: name,
+                // Timing's five ratings are half a point apart.
+                productivity: max(-1, min(1, (sqlite3_column_double($0, 3) * 2).rounded() / 2)),
                 id: existing[name.lowercased()] ?? Self.projectID(timingID: id)
             )
+            return (project: project, isUsed: sqlite3_column_int64($0, 4) != 0)
         }
+        let parents = Dictionary(uniqueKeysWithValues: all.map { ($0.project.timingID, $0.project.parentID) })
+        var needed: Set<Int64> = []
+        for (project, isUsed) in all where isUsed {
+            var id = project.timingID
+            while let parent = parents[id], needed.insert(id).inserted { id = parent }
+        }
+        return all.map(\.project).filter { needed.contains($0.timingID) }
     }
 
     /// Always the same for the same Timing project, so importing again does not add it twice.
@@ -193,30 +218,47 @@ extension ActivityStore {
         ) { (app: Self.text($0, 0), project: sqlite3_column_int64($0, 1), seconds: sqlite3_column_double($0, 2)) }
 
         let byID = Dictionary(uniqueKeysWithValues: projects.map { ($0.timingID, $0) })
-        func dominant(_ seconds: [Int64: Double], of total: Double) -> Project.ID? {
-            seconds.first { byID[$0.key] != nil && $0.value >= 0.8 * total }.flatMap { byID[$0.key]?.id }
+        func path(to id: Int64) -> [Int64] {
+            var path: [Int64] = []
+            var next = id
+            while let project = byID[next], !path.contains(next) {
+                path.append(next)
+                next = project.parentID
+            }
+            return path
         }
+        // Groups without time of their own, such as "My Life", say nothing about an app.
+        let used = Set(rows.map(\.project))
         return Dictionary(grouping: rows, by: \.app).compactMapValues { rows in
             let total = rows.reduce(0) { $0 + $1.seconds }
             // Too little to tell.
             guard total >= 600 else { return nil }
-            var own: [Int64: Double] = [:]
-            var combined: [Int64: Double] = [:]
+            var seconds: [Int64: Double] = [:]
             for row in rows {
-                own[row.project, default: 0] += row.seconds
-                let parent = byID[row.project].map(\.parentID) ?? 0
-                combined[byID[parent] == nil ? row.project : parent, default: 0] += row.seconds
+                for id in path(to: row.project) { seconds[id, default: 0] += row.seconds }
             }
-            return dominant(own, of: total) ?? dominant(combined, of: total)
+            // At 80%, all candidates are on one path, so the longest path is the most specific.
+            return seconds.filter { used.contains($0.key) && $0.value >= 0.8 * total }
+                .max { path(to: $0.key).count < path(to: $1.key).count }
+                .flatMap { byID[$0.key]?.id }
         }
     }
 
-    /// Keeps existing projects and app assignments. Returns how many projects were new. Call inside a transaction.
+    /// Keeps existing projects and app assignments, and only fills in groups and ratings that are not set. Returns how many projects were new. Call inside a transaction.
     private func addProjects(_ imported: [TimingProject], apps: [String: Project.ID]) throws -> Int {
         var projects = try projects()
         let before = projects.count
-        for project in imported where !projects.contains(where: { $0.id == project.id }) {
-            projects.append(Project(id: project.id, name: project.name))
+        let byTimingID = Dictionary(uniqueKeysWithValues: imported.map { ($0.timingID, $0.id) })
+        for project in imported {
+            let parentID = byTimingID[project.parentID]
+            if let index = projects.firstIndex(where: { $0.id == project.id }) {
+                if projects[index].parentID == nil, parentID != project.id { projects[index].parentID = parentID }
+                if projects[index].productivity == 0 { projects[index].productivity = project.productivity }
+            } else {
+                projects.append(Project(
+                    id: project.id, name: project.name, parentID: parentID, productivity: project.productivity
+                ))
+            }
         }
         let assigned = Set(projects.flatMap(\.apps))
         for (app, id) in apps.sorted(by: { $0.key < $1.key }) where !assigned.contains(app) {

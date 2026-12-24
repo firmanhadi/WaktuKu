@@ -8,7 +8,7 @@ struct DashboardView: View {
     @ViewState private var date = Date()
     @ViewState private var followsNow = true
     @ViewState private var report: Report?
-    @ViewState private var projectTotals: [ProjectTotal] = []
+    @ViewState private var projectTree: [ProjectNode] = []
     @ViewState private var grouping = Grouping.apps
     @ViewState private var isEditingProjects = false
     @ViewState private var isNamingProject = false
@@ -119,13 +119,14 @@ struct DashboardView: View {
                 description: Text("Assign apps to a project, or add keywords. This also sorts time already recorded.")
             )
         case .projects:
-            List(projectTotals) { ProjectRow(total: $0) }
+            List(projectTree) { ProjectRow(node: $0) }
                 .listStyle(.inset)
         }
     }
 
     private func projectPanel(_ report: Report) -> some View {
-        ScrollView {
+        let seconds = secondsByProject(projectTree)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Drag apps to a project").font(.callout).foregroundStyle(.secondary)
                 ForEach(tracker.projects) { project in
@@ -133,11 +134,12 @@ struct DashboardView: View {
                         HStack {
                             Label(project.name, systemImage: "folder").lineLimit(1)
                             Spacer()
-                            Text(formatDuration(projectTotals.first { $0.id == project.id }?.seconds ?? 0))
+                            Text(formatDuration(seconds[project.id] ?? 0))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    .padding(.leading, CGFloat(tracker.projects.path(to: project.id).count - 1) * 12)
                 }
                 AppDropTarget { bundleID in
                     nameNewProject(for: report.apps.first { $0.bundleID == bundleID })
@@ -150,6 +152,13 @@ struct DashboardView: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    private func secondsByProject(_ nodes: [ProjectNode]) -> [Project.ID: TimeInterval] {
+        nodes.reduce(into: [:]) { result, node in
+            if let id = node.id { result[id] = node.seconds }
+            result.merge(secondsByProject(node.children)) { first, _ in first }
         }
     }
 
@@ -201,7 +210,7 @@ struct DashboardView: View {
         if followsNow, !isCurrent { date = Date() }
         do {
             let report = try tracker.report(period, containing: date)
-            projectTotals = try report.map { try tracker.projectTotals(in: $0.interval) } ?? []
+            projectTree = try report.map { try tracker.projectTree(in: $0.interval) } ?? []
             self.report = report
             errorMessage = nil
         } catch {
@@ -292,7 +301,7 @@ private struct AppRow: View {
     @ViewBuilder
     private var projectChoices: some View {
         ForEach(tracker.projects) { choice in
-            Toggle(choice.name, isOn: Binding(
+            Toggle(tracker.projects.path(to: choice.id).map(\.name).joined(separator: " › "), isOn: Binding(
                 get: { choice.id == project?.id },
                 set: { assign($0 ? choice.id : nil) }
             ))
@@ -306,13 +315,14 @@ private struct AppRow: View {
 }
 
 private struct ProjectRow: View {
-    let total: ProjectTotal
+    let node: ProjectNode
     @ViewState private var isExpanded = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             if isExpanded {
-                ForEach(total.usages.prefix(50)) { usage in
+                ForEach(node.children) { ProjectRow(node: $0) }
+                ForEach(node.usages.prefix(50)) { usage in
                     HStack {
                         Text(usage.title.isEmpty ? "(no title)" : usage.title)
                             .lineLimit(1)
@@ -327,10 +337,10 @@ private struct ProjectRow: View {
             }
         } label: {
             HStack {
-                Label(total.project?.name ?? "Unassigned", systemImage: total.project == nil ? "questionmark.folder" : "folder")
+                Label(node.project?.name ?? "Unassigned", systemImage: node.project == nil ? "questionmark.folder" : "folder")
                     .lineLimit(1)
                 Spacer()
-                Durations(seconds: total.seconds, machineSeconds: total.machineSeconds)
+                Durations(seconds: node.seconds, machineSeconds: node.machineSeconds)
             }
         }
     }

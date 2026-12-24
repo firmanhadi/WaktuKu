@@ -92,7 +92,7 @@ private struct MenuView: View {
             ))
 
             if sync.canImportTiming {
-                Button("Import from Timing…") {
+                Button(sync.timingImport == .outdated ? "Update Timing Import…" : "Import from Timing…") {
                     openWindow(id: "timing")
                     NSApp.activate()
                 }

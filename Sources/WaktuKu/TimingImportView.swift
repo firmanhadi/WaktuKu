@@ -15,8 +15,10 @@ struct TimingImportView: View {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
             } else {
-                Text("Copy your Timing history to WaktuKu").font(.headline)
-                Text("This imports apps, window titles, times and projects from before WaktuKu began recording. Timing's own data is not changed. A long history can take a few minutes.")
+                Text(isUpdate ? "Update your Timing history" : "Copy your Timing history to WaktuKu").font(.headline)
+                Text(isUpdate
+                    ? "This imports your Timing history again, now with devices, project groups and productivity ratings. It replaces the earlier import. Time recorded by WaktuKu, your keywords and app assignments stay as they are."
+                    : "This imports apps, window titles, times, devices and projects from before WaktuKu began recording. Timing's own data is not changed. A long history can take a few minutes.")
                     .fixedSize(horizontal: false, vertical: true)
                 if let message = sync.timingError {
                     Label(message, systemImage: "exclamationmark.triangle")
@@ -26,7 +28,7 @@ struct TimingImportView: View {
                 HStack {
                     if sync.isWorking { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Import") { sync.importTiming() }
+                    Button(isUpdate ? "Update" : "Import") { sync.importTiming() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(sync.isWorking)
                 }
@@ -35,6 +37,8 @@ struct TimingImportView: View {
         .padding(20)
         .frame(width: 440, alignment: .leading)
     }
+
+    private var isUpdate: Bool { sync.timingImport == .outdated }
 
     private func summary(of result: TimingImportResult) -> String {
         guard let interval = result.interval else { return "Timing had no activities to import." }

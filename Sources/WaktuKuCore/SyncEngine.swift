@@ -15,7 +15,12 @@ public struct SyncEngine: Sendable {
         var projects: [Project]
     }
 
+    private struct DeviceInfo: Codable, Equatable {
+        var name: String
+    }
+
     private static let projectsFile = "projects"
+    private static let infoFile = "info"
     private let databasePath: String
     private let folder: URL
     private let remote: SyncRemote
@@ -137,6 +142,9 @@ public struct SyncEngine: Sendable {
                 to: "devices/\(device)/\(Self.projectsFile)", key
             )
         }
+        if let name = try store.deviceNames()[""] {
+            try write(DeviceInfo(name: name), to: "devices/\(device)/\(Self.infoFile)", key)
+        }
         // Only the segment that is being recorded can still change. Two days leave room for a long one.
         let start = try store.date(.exportedThrough)?.addingTimeInterval(-2 * 86400) ?? .distantPast
         let firstDay = SyncDay(containing: max(start, Date(timeIntervalSince1970: 0)))
@@ -152,6 +160,10 @@ public struct SyncEngine: Sendable {
     private func importOthers(_ store: ActivityStore, _ ownDevice: String, _ key: SyncKey) throws -> Bool {
         var changed = false
         for device in devices() where device != ownDevice && device != ActivityStore.timingDevice(ownDevice) {
+            let info = "devices/\(device)/\(Self.infoFile)"
+            if let data = try? Data(contentsOf: url(info)) {
+                try store.setDeviceName(try decode(DeviceInfo.self, from: data, info, key).name, for: device)
+            }
             for file in files(of: device) {
                 guard let day = SyncDay(name: file) else { continue }
                 let path = "devices/\(device)/\(file)"

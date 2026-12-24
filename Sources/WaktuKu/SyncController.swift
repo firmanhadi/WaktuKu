@@ -15,7 +15,7 @@ final class SyncController: ObservableObject {
     @Published private(set) var remoteState: SyncEngine.RemoteState?
     @Published var repository: String
 
-    @Published private(set) var hasImportedTiming = false
+    @Published private(set) var timingImport = ActivityStore.TimingImportState.none
     @Published private(set) var timingResult: TimingImportResult?
     @Published private(set) var timingError: String?
 
@@ -29,7 +29,7 @@ final class SyncController: ObservableObject {
         repository = defaults.string(forKey: "syncRepository") ?? "firmanhadi/WaktuKu-data"
         lastSync = defaults.object(forKey: "lastSync") as? Date
         isOn = (try? SyncEngine.isSetUp(in: folder())) ?? false
-        hasImportedTiming = (try? ActivityStore(path: Tracker.databaseURL().path).hasImportedTiming()) ?? false
+        timingImport = (try? ActivityStore(path: Tracker.databaseURL().path).timingImportState()) ?? .none
 
         // Checking the clock every minute also catches up after sleep.
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
@@ -95,7 +95,7 @@ final class SyncController: ObservableObject {
     // MARK: Import
 
     var canImportTiming: Bool {
-        !hasImportedTiming && FileManager.default.fileExists(atPath: ActivityStore.timingDatabase.path)
+        timingImport != .current && FileManager.default.fileExists(atPath: ActivityStore.timingDatabase.path)
     }
 
     func importTiming() {
@@ -112,7 +112,7 @@ final class SyncController: ObservableObject {
             switch result {
             case .success(let imported):
                 self.timingResult = imported
-                self.hasImportedTiming = true
+                self.timingImport = .current
                 self.onChange()
                 self.sync()
             case .failure(let error):

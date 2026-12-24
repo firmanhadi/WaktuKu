@@ -226,16 +226,18 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
         CREATE TABLE Application (id INTEGER PRIMARY KEY, bundleIdentifier TEXT, executable TEXT, title TEXT);
         CREATE TABLE Title (id INTEGER PRIMARY KEY, stringValue TEXT NOT NULL);
         CREATE TABLE AppActivity (id INTEGER PRIMARY KEY, startDate REAL, endDate REAL, applicationID INTEGER,
-            titleID INTEGER, isDeleted BOOLEAN NOT NULL DEFAULT 0, projectID INTEGER);
+            titleID INTEGER, isDeleted BOOLEAN NOT NULL DEFAULT 0, projectID INTEGER, localDeviceID INTEGER DEFAULT 1);
+        CREATE TABLE Device (localID INTEGER PRIMARY KEY, displayName TEXT);
+        INSERT INTO Device VALUES (1, 'Laptop'), (2, 'iPhone');
         CREATE TABLE Project (id INTEGER PRIMARY KEY, title TEXT, parentID INTEGER, listPosition INTEGER,
-            isSample BOOLEAN, isArchived BOOLEAN);
-        INSERT INTO Project VALUES (10, 'My Life', NULL, 0, 1, 0), (11, 'Teaching', 10, 2, 0, 0),
-            (12, 'Web', 10, 1, 1, 0), (13, 'Social', 12, 0, 1, 0), (14, 'Unused sample', 10, 3, 1, 0),
-            (15, 'Bank', NULL, 1, 0, 0);
+            isSample BOOLEAN, isArchived BOOLEAN, productivityScore REAL);
+        INSERT INTO Project VALUES (10, 'My Life', NULL, 0, 1, 0, 0), (11, 'Teaching', 10, 2, 0, 0, 1),
+            (12, 'Web', 10, 1, 1, 0, NULL), (13, 'Social', 12, 0, 1, 0, -1), (14, 'Unused sample', 10, 3, 1, 0, 0),
+            (15, 'Bank', NULL, 1, 0, 0, 0.5);
         INSERT INTO Application VALUES (1, 'qgis', NULL, 'QGIS'), (2, NULL, '/bin/tool', NULL),
             (3, 'com.apple.loginwindow', NULL, 'loginwindow'), (4, 'zen', NULL, 'Zen');
         INSERT INTO Title VALUES (1, 'praktikum 3');
-        INSERT INTO AppActivity VALUES
+        INSERT INTO AppActivity (id, startDate, endDate, applicationID, titleID, isDeleted, projectID) VALUES
             (1, 1799900000, 1799900060, 1, 1, 0, 11),
             (2, 1799900060, 1799900070, 2, NULL, 0, NULL),
             (3, 1799900070, 1799900080, 1, 1, 1, 11),
@@ -244,6 +246,7 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
             (6, 1799910400, 1799910800, 4, NULL, 0, 13),
             (7, 1799999990, 1800000020, 1, NULL, 0, NULL),
             (3533134061784078848, 1800000020, 1800000030, 1, NULL, 0, NULL);
+        UPDATE AppActivity SET localDeviceID = 2 WHERE id = 6;
         """, nil, nil, nil) == SQLITE_OK)
     return file
 }
@@ -255,7 +258,7 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
     let before = try Data(contentsOf: timing)
     try mac.record("editor", at: 0, seconds: 5)
 
-    #expect(try !mac.store().hasImportedTiming())
+    #expect(try mac.store().timingImportState() == .none)
     for _ in 1...2 {
         let result = try mac.store().importTiming(from: timing, machineID: "mac", batchSize: 2)
         #expect(result.activities == 5)
@@ -263,7 +266,9 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
         #expect(result.interval == DateInterval(start: start.addingTimeInterval(-100_000), end: start))
         #expect(try mac.totals() == ["editor": 5, "zen": 800, "qgis": 70, "/bin/tool": 10])
     }
-    #expect(try mac.store().hasImportedTiming())
+    #expect(try mac.store().timingImportState() == .current)
+    try mac.store().set("1", for: .timingImported)
+    #expect(try mac.store().timingImportState() == .outdated)
     #expect(try mac.store().titleTotals(bundleID: "qgis", in: all).first == TitleTotal(title: "praktikum 3", seconds: 60))
     #expect(try Data(contentsOf: timing) == before)
 }
@@ -275,19 +280,26 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
     // Same name, so this project takes Timing's time.
     let teaching = Project(name: "teaching", apps: ["mail"])
     try one.store().saveProjects([teaching])
-    #expect(try one.store().importTiming(from: timing, machineID: "one").newProjects == 3)
+    #expect(try one.store().importTiming(from: timing, machineID: "one").newProjects == 4)
     #expect(try one.store().importTiming(from: timing, machineID: "one").newProjects == 0)
 
     let projects = try one.store().projects()
-    #expect(projects.map(\.name) == ["teaching", "Bank", "Web", "Social"])
-    #expect(projects[0] == teaching)
+    #expect(projects.map(\.name) == ["My Life", "teaching", "Web", "Social", "Bank"])
+    #expect(projects.map(\.productivity) == [0, 1, 0, -1, 0.5])
+    #expect(projects.map { projects.path(to: $0.id).count } == [1, 2, 2, 3, 1])
+    #expect(projects[1].id == teaching.id)
     // Half in Web and half in its sub-project Social.
-    #expect(projects.map(\.apps) == [["mail"], [], ["zen"], []])
+    #expect(projects.map(\.apps) == [[], ["mail"], ["zen"], [], []])
 
     try one.record("zen", at: 0, seconds: 7)
+    try one.store().setDeviceName("Studio", for: "")
     for mac in [one, two] {
         try mac.engine.setUp(passphrase: passphrase)
         _ = try mac.engine.sync()
+        #expect(try mac.store().projects() == one.store().projects())
+        #expect(try Stats(store: mac.store(), interval: all).deviceNames == ["iPhone", "Laptop", "Studio"])
+        #expect(try Stats(store: mac.store(), interval: all, filter: StatsFilter(devices: ["iPhone"])).total == 400)
+        #expect(try Stats(store: mac.store(), interval: all, filter: StatsFilter(devices: ["Studio"])).total == 7)
         let totals = ProjectClassifier(projects: try mac.store().projects()).totals(try mac.store().usages(in: all))
         // Past time keeps its project; new time follows the app.
         #expect(totals.map { $0.project?.name } == ["Web", "Social", "teaching", nil])
@@ -321,7 +333,7 @@ private func makeTimingDatabase(in folder: URL) throws -> URL {
     #expect(throws: StoreError.self) {
         try store.importTiming(from: URL(fileURLWithPath: "/nonexistent/SQLite.db"), machineID: "mac")
     }
-    #expect(try !store.hasImportedTiming())
+    #expect(try store.timingImportState() == .none)
 }
 
 @Test func longSegmentsAreSplit() throws {

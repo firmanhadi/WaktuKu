@@ -1,6 +1,18 @@
 import Foundation
 import SQLite3
 
+public struct StatsFilter: Equatable, Sendable {
+    /// Every word has to be in the app name, window title or project name. Case and accents don't matter.
+    public var search = ""
+    /// Device names. Empty for all devices.
+    public var devices: Set<String> = []
+
+    public init(search: String = "", devices: Set<String> = []) {
+        self.search = search
+        self.devices = devices
+    }
+}
+
 /// Where time went in a longer range. Everything except the machine totals is active time.
 public struct Stats: Equatable, Sendable {
     public enum BucketUnit: Sendable {
@@ -17,18 +29,10 @@ public struct Stats: Equatable, Sendable {
 
     public struct Bucket: Identifiable, Equatable, Sendable {
         public var interval: DateInterval
-        /// The key is nil for unassigned time.
+        /// By the projects in `groups`. The key is nil for unassigned time.
         public var projects: [Project.ID?: TimeInterval]
         public var id: Date { interval.start }
         public var total: TimeInterval { projects.values.reduce(0, +) }
-    }
-
-    public struct ProjectSum: Identifiable, Equatable, Sendable {
-        /// Nil for time that matches no project.
-        public var project: Project?
-        public var seconds: TimeInterval
-        public var machineSeconds: TimeInterval
-        public var id: UUID? { project?.id }
     }
 
     public var interval: DateInterval
@@ -43,7 +47,19 @@ public struct Stats: Equatable, Sendable {
     /// Longest first.
     public var apps: [AppTotal] = []
     /// Longest first, with unassigned time last.
-    public var projects: [ProjectSum] = []
+    public var projects: [ProjectNode] = []
+    /// The same time without deeper nesting: outermost projects, and the projects directly inside them.
+    public var groups: [ProjectTotal] = []
+    /// From 0 to 1, where 0.5 is neutral. Nil when no project has a rating. Unassigned time is neutral.
+    public var productivity: Double?
+    /// The average of productive minus unproductive time for each weekday, Sunday first.
+    public var weekdayBalance = [TimeInterval](repeating: 0, count: 7)
+    /// The same for the average day, by hour.
+    public var hourBalance = [TimeInterval](repeating: 0, count: 24)
+    /// The longest matching window titles, only when searching.
+    public var matches: [Usage] = []
+    /// All devices with time in the range, also those that are filtered out.
+    public var deviceNames: [String] = []
     public var bucketUnit: BucketUnit
     public var buckets: [Bucket] = []
 
@@ -56,6 +72,12 @@ public struct Stats: Equatable, Sendable {
         var bucket: Int
     }
 
+    private struct Owner {
+        var app: Int
+        var project: Int
+        var match: Int?
+    }
+
     private struct Key: Hashable {
         var bundleID: String
         var appName: String
@@ -64,7 +86,8 @@ public struct Stats: Equatable, Sendable {
     }
 
     public init(
-        store: ActivityStore, interval: DateInterval, now: Date = Date(), calendar: Calendar = .current
+        store: ActivityStore, interval: DateInterval, filter: StatsFilter = StatsFilter(),
+        now: Date = Date(), calendar: Calendar = .current
     ) throws {
         self.interval = interval
         let days = calendar.dateComponents([.day], from: interval.start, to: interval.end).day!
@@ -107,7 +130,12 @@ public struct Stats: Equatable, Sendable {
         let projects = try store.projects()
         let classifier = ProjectClassifier(projects: projects)
         let unassigned = projects.count
-        var owners: [Key: (app: Int, project: Int)] = [:]
+        let ratings = projects.map(\.productivity) + [0]
+        let words = ProjectClassifier.fold(filter.search).split(whereSeparator: \.isWhitespace)
+        let macNames = try store.deviceNames()
+        var devices: Set<String> = []
+        // Nil when the search does not match.
+        var owners: [Key: Owner?] = [:]
         var appIndexes: [String: Int] = [:]
         var apps: [AppTotal] = []
         var projectSeconds = [TimeInterval](repeating: 0, count: projects.count + 1)
@@ -117,23 +145,40 @@ public struct Stats: Equatable, Sendable {
 
         // Oldest first, so the search for the first hour never has to go back.
         try store.forEachSegment(in: interval) { row in
+            let device = !row.source.isEmpty ? row.source : macNames[row.device]
+                ?? (row.device.hasSuffix("-timing") ? "Timing" : row.device.isEmpty ? "This Mac" : "Another Mac")
+            devices.insert(device)
+            guard filter.devices.isEmpty || filter.devices.contains(device) else { return }
+
             let start = max(row.start, interval.start.timeIntervalSince1970)
             let end = min(row.end, interval.end.timeIntervalSince1970)
             let key = Key(bundleID: row.bundleID, appName: row.appName, title: row.title, project: row.project)
-            let owner: (app: Int, project: Int)
+            let owner: Owner
             if let known = owners[key] {
+                guard let known else { return }
                 owner = known
             } else {
+                var usage = Usage(
+                    bundleID: key.bundleID, appName: key.appName, title: key.title, seconds: 0,
+                    importedProject: UUID(uuidString: key.project)
+                )
+                let project = classifier.position(of: usage)
+                if !words.isEmpty {
+                    let name = project.map { projects[$0].name } ?? ""
+                    let text = ProjectClassifier.fold("\(key.appName)\n\(key.title)\n\(name)")
+                    guard words.allSatisfy({ text.contains($0) }) else {
+                        owners.updateValue(nil, forKey: key)
+                        return
+                    }
+                    usage.importedProject = project.map { projects[$0].id }
+                    matches.append(usage)
+                }
                 let app = appIndexes[key.bundleID] ?? apps.count
                 if app == apps.count {
                     appIndexes[key.bundleID] = app
                     apps.append(AppTotal(bundleID: key.bundleID, appName: key.appName, seconds: 0))
                 }
-                let project = classifier.position(of: Usage(
-                    bundleID: key.bundleID, appName: key.appName, title: key.title, seconds: 0,
-                    importedProject: UUID(uuidString: key.project)
-                ))
-                owner = (app, project ?? unassigned)
+                owner = Owner(app: app, project: project ?? unassigned, match: words.isEmpty ? nil : matches.count - 1)
                 owners[key] = owner
             }
 
@@ -141,11 +186,14 @@ public struct Stats: Equatable, Sendable {
                 machineTotal += end - start
                 apps[owner.app].machineSeconds += end - start
                 projectMachineSeconds[owner.project] += end - start
+                if let match = owner.match { matches[match].machineSeconds += end - start }
                 return
             }
             total += end - start
             apps[owner.app].seconds += end - start
             projectSeconds[owner.project] += end - start
+            if let match = owner.match { matches[match].seconds += end - start }
+            let rating = ratings[owner.project]
 
             while slots[firstSlot].end <= start { firstSlot += 1 }
             var index = firstSlot
@@ -154,33 +202,58 @@ public struct Stats: Equatable, Sendable {
                 let seconds = min(end, slot.end) - max(start, slot.start)
                 hours[slot.hour] += seconds
                 weekdays[slot.weekday] += seconds
+                hourBalance[slot.hour] += seconds * rating
+                weekdayBalance[slot.weekday] += seconds * rating
                 bucketSeconds[slot.bucket][owner.project] += seconds
                 index += 1
             }
         }
 
-        dailyAverage = total / Double(max(1, daysBegun))
-        hours = hours.map { $0 / Double(max(1, daysBegun)) }
+        let dayCount = Double(max(1, daysBegun))
+        dailyAverage = total / dayCount
+        hours = hours.map { $0 / dayCount }
         weekdays = zip(weekdays, weekdaysBegun).map { $0 / Double(max(1, $1)) }
+        if total > 0, ratings.contains(where: { $0 != 0 }) {
+            productivity = (hourBalance.reduce(0, +) / total + 1) / 2
+        }
+        hourBalance = hourBalance.map { $0 / dayCount }
+        weekdayBalance = zip(weekdayBalance, weekdaysBegun).map { $0 / Double(max(1, $1)) }
+        deviceNames = devices.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        matches = Array(
+            matches.sorted { ($1.seconds, $1.machineSeconds, $0.title) < ($0.seconds, $0.machineSeconds, $1.title) }
+                .prefix(100)
+        )
         self.apps = apps.sorted {
             ($1.seconds, $1.machineSeconds, $0.appName) < ($0.seconds, $0.machineSeconds, $1.appName)
         }
-        self.projects = (0...projects.count).compactMap { index in
-            guard projectSeconds[index] > 0 || projectMachineSeconds[index] > 0 else { return nil }
-            return ProjectSum(
+
+        func sum(_ index: Int) -> ProjectTotal {
+            ProjectTotal(
                 project: index == unassigned ? nil : projects[index],
-                seconds: projectSeconds[index], machineSeconds: projectMachineSeconds[index]
+                seconds: projectSeconds[index], machineSeconds: projectMachineSeconds[index], usages: []
+            )
+        }
+        let used = (0...projects.count).filter { projectSeconds[$0] > 0 || projectMachineSeconds[$0] > 0 }
+        self.projects = ProjectNode.tree(used.map(sum), projects: projects)
+
+        // The outermost project itself, or the one directly inside it.
+        let groupOf = projects.map { projects.path(to: $0.id).prefix(2).last?.id } + [nil]
+        groups = Dictionary(grouping: used) { groupOf[$0] }.map { id, members in
+            ProjectTotal(
+                project: projects.first { $0.id == id },
+                seconds: members.reduce(0) { $0 + projectSeconds[$1] },
+                machineSeconds: members.reduce(0) { $0 + projectMachineSeconds[$1] }, usages: []
             )
         }.sorted { a, b in
             if (a.project == nil) != (b.project == nil) { return b.project == nil }
             return (b.seconds, b.machineSeconds) < (a.seconds, a.machineSeconds)
         }
         buckets = zip(bucketIntervals, bucketSeconds).map { interval, seconds in
-            var byProject: [Project.ID?: TimeInterval] = [:]
+            var byGroup: [Project.ID?: TimeInterval] = [:]
             for (index, seconds) in seconds.enumerated() where seconds > 0 {
-                byProject[index == unassigned ? nil : projects[index].id] = seconds
+                byGroup[groupOf[index], default: 0] += seconds
             }
-            return Bucket(interval: interval, projects: byProject)
+            return Bucket(interval: interval, projects: byGroup)
         }
     }
 }
@@ -194,13 +267,15 @@ extension ActivityStore {
         var title: String
         var kind: Int64
         var project: String
+        var device: String
+        var source: String
     }
 
     /// Oldest first, without keeping all of them in memory.
     func forEachSegment(in interval: DateInterval, _ body: (SegmentRow) -> Void) throws {
         _ = try query(
             """
-            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project
+            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project, device, source
             FROM segment WHERE \(Self.overlaps) AND ended_at > started_at ORDER BY started_at
             """,
             [.date(interval.start), .date(interval.end)]
@@ -208,7 +283,8 @@ extension ActivityStore {
             body(SegmentRow(
                 start: sqlite3_column_double($0, 0), end: sqlite3_column_double($0, 1),
                 bundleID: Self.text($0, 2), appName: Self.text($0, 3), title: Self.text($0, 4),
-                kind: sqlite3_column_int64($0, 5), project: Self.text($0, 6)
+                kind: sqlite3_column_int64($0, 5), project: Self.text($0, 6),
+                device: Self.text($0, 7), source: Self.text($0, 8)
             ))
         }
     }

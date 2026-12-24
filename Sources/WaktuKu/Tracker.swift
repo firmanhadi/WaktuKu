@@ -75,8 +75,8 @@ final class Tracker: ObservableObject {
         try store?.titleTotals(bundleID: app.bundleID, in: interval) ?? []
     }
 
-    func projectTotals(in interval: DateInterval) throws -> [ProjectTotal] {
-        classifier.totals(try store?.usages(in: interval) ?? [])
+    func projectTree(in interval: DateInterval) throws -> [ProjectNode] {
+        ProjectNode.tree(classifier.totals(try store?.usages(in: interval) ?? []), projects: projects)
     }
 
     func saveProjects(_ projects: [Project]) throws {

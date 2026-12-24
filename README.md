@@ -8,7 +8,7 @@ A small, private time tracker for the macOS menu bar. It records which app and w
 - Leaves out idle time, sleep, and time when the screen is locked
 - Counts **machine time** separately: an app that keeps processing or downloading while you are away
 - Shows a day by hour and a week by day, with a breakdown per app and window title
-- Shows stats for any dates: time per project, average weekday and hour, and your most used apps
+- Shows stats for any dates, devices or search words: time per project, average weekday and hour, productivity, and your most used apps
 - Sorts time into projects by app and by keywords
 - Restores and combines your history on several Macs through a private GitHub repository (optional)
 - Pause, idle limit, and launch at login from the menu bar
@@ -42,7 +42,9 @@ For apps you use in several projects, such as a browser, add keywords: click **E
 - A keyword matches words that start with it: `paper` finds "Papers" and "paper2", but not "newspaper".
 - Keywords of up to 3 characters must match a whole word: `TA` does not find "table".
 - Keywords win over the app's project.
-- When keywords from several projects match, the project highest in the list gets the time.
+- When keywords from several projects match, the project highest in the list gets the time. If a project inside it matches too, that one gets it.
+
+In the same window you can put a project inside another one. Its time then also counts for the project around it. The **Rating** of a project, from very unproductive to very productive, is used for the productivity score. It does not carry over to the projects inside it.
 
 Rules apply when a report is shown, so they also sort time you have already recorded. Anything that matches no project is listed under **Unassigned**.
 
@@ -52,7 +54,10 @@ The **Stats** tab of the dashboard covers any dates: choose a preset such as **P
 
 - Averages count every day that has begun, also days without activity.
 - The chart shows days, weeks or months, depending on how many dates you choose.
-- The eight largest projects have their own color. The rest are shown together as **Other projects**.
+- **Search** finds apps, window titles and projects that contain every word you type. All numbers then cover only what was found.
+- **Devices** limits everything to one or more devices.
+- **Productivity** is the average rating of your projects, weighted by time: 0% is very unproductive, 50% neutral, 100% very productive. Unassigned time counts as neutral.
+- The chart shows outermost projects and the projects directly inside them. The eight largest have their own color. The rest are shown together as **Other projects**.
 
 ## Machine time
 
@@ -77,6 +82,8 @@ On another Mac, do steps 2 and 3 with the same repository and passphrase. Its hi
 
 WaktuKu syncs when it starts and every 30 minutes. Before you switch to another Mac, choose **Sync Now** to send the latest activity. Time from all Macs is added together. If you change projects on two Macs, the newest change wins.
 
+The names of your Macs are synced too, for the device filter.
+
 **Encryption:** files are encrypted with AES-256-GCM before upload, with a key made from your passphrase. There is no way to recover a forgotten passphrase. GitHub can still see which days have data for each Mac, roughly how much, and when it was synced.
 
 **On this Mac:** the key is in `~/Library/Application Support/WaktuKu/sync.key`, next to the unencrypted history.
@@ -87,10 +94,10 @@ WaktuKu syncs when it starts and every 30 minutes. Before you switch to another 
 
 If [Timing](https://timingapp.com) is installed, the WaktuKu menu offers **Import from Timing…**. It reads Timing's local database and never changes it.
 
-- Imported: apps, window titles, times and projects, up to the moment WaktuKu began recording on this Mac.
+- Imported: apps, window titles, times, device names, and projects with their groups and productivity ratings, up to the moment WaktuKu began recording on this Mac.
 - Past activities keep the project they had in Timing.
 - Apps that spent at least 80% of the last year in one project are assigned to it, unless you already assigned them.
-- Not imported: manual time entries, website addresses and file paths, project groups, and Timing's rules.
+- Not imported: manual time entries, website addresses and file paths, and Timing's rules.
 
 Import on one Mac only, because Timing's database already contains your other synced devices.
 

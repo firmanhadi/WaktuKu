@@ -6,6 +6,8 @@ struct StatsView: View {
     @EnvironmentObject private var tracker: Tracker
     @ViewState private var range = StatsRange(.past7Days)
     @ViewState private var stats: Stats?
+    @ViewState private var filter = StatsFilter()
+    @ViewState private var searchText = ""
     @ViewState private var colors = ProjectColors()
     @ViewState private var isChoosingRange = false
     @ViewState private var isLoading = false
@@ -13,6 +15,7 @@ struct StatsView: View {
 
     private struct Query: Equatable {
         var range: StatsRange
+        var filter: StatsFilter
         var projects: [Project]
         var minute: Int
     }
@@ -20,12 +23,15 @@ struct StatsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             controls
+            filters
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
             }
             if let stats {
                 if stats.total == 0 && stats.machineTotal == 0 {
-                    ContentUnavailableView("Nothing recorded", systemImage: "clock")
+                    ContentUnavailableView(
+                        filter == StatsFilter() ? "Nothing recorded" : "No matching activity", systemImage: "clock"
+                    )
                 } else {
                     ScrollView { StatsContent(stats: stats, colors: colors) }
                 }
@@ -34,7 +40,14 @@ struct StatsView: View {
         }
         .padding()
         // The revision changes every few seconds. Once a minute is enough here.
-        .task(id: Query(range: range, projects: tracker.projects, minute: tracker.revision / 12)) { await load() }
+        .task(id: Query(
+            range: range, filter: filter, projects: tracker.projects, minute: tracker.revision / 12
+        )) { await load() }
+        .task(id: searchText) {
+            // Wait until the user stops typing.
+            guard searchText != filter.search, (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+            filter.search = searchText
+        }
     }
 
     private var controls: some View {
@@ -56,6 +69,42 @@ struct StatsView: View {
         }
     }
 
+    private var filters: some View {
+        HStack {
+            TextField("Search apps, window titles and projects", text: $searchText)
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 320)
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Clear search")
+            }
+            Menu {
+                Toggle("All Devices", isOn: Binding(
+                    get: { filter.devices.isEmpty }, set: { _ in filter.devices = [] }
+                ))
+                Divider()
+                // Also lists a chosen device without time in this range, so that it can be turned off.
+                ForEach(filter.devices.union(stats?.deviceNames ?? []).sorted(), id: \.self) { device in
+                    Toggle(device, isOn: Binding(
+                        get: { filter.devices.contains(device) },
+                        set: { isOn in
+                            if isOn { filter.devices.insert(device) } else { filter.devices.remove(device) }
+                        }
+                    ))
+                }
+            } label: {
+                Label(
+                    filter.devices.isEmpty ? "All Devices" : filter.devices.sorted().joined(separator: ", "),
+                    systemImage: "laptopcomputer.and.iphone"
+                )
+            }
+            .fixedSize()
+            Spacer()
+        }
+    }
+
     private var dates: String {
         let (first, last) = (range.interval.start, range.lastDay())
         if first == last { return first.formatted(date: .abbreviated, time: .omitted) }
@@ -71,10 +120,12 @@ struct StatsView: View {
         }
         isLoading = true
         defer { isLoading = false }
-        let interval = range.interval
+        let (interval, filter) = (range.interval, filter)
         // Years of history take a moment, so read them outside the main thread with a separate connection.
         let result = await Task.detached(priority: .userInitiated) {
-            Result { try Stats(store: ActivityStore(path: Tracker.databaseURL().path), interval: interval) }
+            Result {
+                try Stats(store: ActivityStore(path: Tracker.databaseURL().path), interval: interval, filter: filter)
+            }
         }.value
         guard !Task.isCancelled else { return }
         switch result {
@@ -167,9 +218,13 @@ struct ProjectColors {
     }
 
     mutating func update(for stats: Stats) {
-        let largest = stats.projects.filter { $0.seconds > 0 }.compactMap(\.id).prefix(Self.palette.count)
-        var new = slots.filter { largest.contains($0.key) }
+        let largest = stats.groups.filter { $0.seconds > 0 }.compactMap(\.id).prefix(Self.palette.count)
+        var new = slots
         for id in largest where new[id] == nil {
+            // Smaller projects keep their color until it is needed, for example while a search hides them.
+            if new.count == Self.palette.count, let unused = new.keys.first(where: { !largest.contains($0) }) {
+                new[unused] = nil
+            }
             new[id] = Self.palette.indices.first { !new.values.contains($0) }
         }
         guard new != slots else { return }
@@ -203,10 +258,21 @@ struct StatsContent: View {
                     }
                 }
                 .fixedSize()
-                AverageChart(title: "Average by weekday", bars: weekdayBars, labelEvery: 1)
-                AverageChart(title: "Average by hour", bars: hourBars, labelEvery: 6)
+                AverageChart(title: "Average by weekday", bars: weekdayBars(stats.weekdays), labelEvery: 1)
+                AverageChart(title: "Average by hour", bars: hourBars(stats.hours), labelEvery: 6)
             }
             ProjectChart(stats: stats, colors: colors)
+            productivity
+            if !stats.matches.isEmpty {
+                RankedList(title: "Matching window titles", rows: stats.matches.map { match in
+                    RankedList.Row(
+                        id: match.id.joined(separator: "\n"),
+                        name: match.title.isEmpty ? "(no title)" : match.title,
+                        seconds: match.seconds, machineSeconds: match.machineSeconds,
+                        icon: AppIcons.icon(for: match.bundleID)
+                    )
+                }, total: stats.total)
+            }
             HStack(alignment: .top, spacing: 32) {
                 RankedList(title: "Apps", rows: stats.apps.map { app in
                     RankedList.Row(
@@ -214,31 +280,56 @@ struct StatsContent: View {
                         icon: AppIcons.icon(for: app.bundleID)
                     )
                 }, total: stats.total)
-                RankedList(title: "Projects", rows: stats.projects.map { sum in
-                    RankedList.Row(
-                        id: sum.id?.uuidString ?? "", name: sum.project?.name ?? "Unassigned",
-                        seconds: sum.seconds, machineSeconds: sum.machineSeconds
-                    )
-                }, total: stats.total)
+                RankedList(title: "Projects", rows: stats.projects.map(Self.row), total: stats.total)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private static func row(for node: ProjectNode) -> RankedList.Row {
+        RankedList.Row(
+            id: node.id?.uuidString ?? "", name: node.project?.name ?? "Unassigned",
+            seconds: node.seconds, machineSeconds: node.machineSeconds, children: node.children.map(row)
+        )
+    }
+
+    @ViewBuilder
+    private var productivity: some View {
+        if let score = stats.productivity {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Productivity").font(.headline)
+                    Text(score.formatted(.percent.precision(.fractionLength(0)))).font(.largeTitle.bold())
+                    Text("50% is neutral").foregroundStyle(.secondary)
+                }
+                .fixedSize()
+                .help("The average rating of your projects, weighted by time. Unassigned time counts as neutral.")
+                AverageChart(
+                    title: "Productive minus unproductive, by weekday",
+                    bars: weekdayBars(stats.weekdayBalance), labelEvery: 1
+                )
+                AverageChart(title: "Productive minus unproductive, by hour", bars: hourBars(stats.hourBalance), labelEvery: 6)
+            }
+        } else {
+            Text("To see a productivity score, rate your projects: Activity > Projects > Edit Projects…")
+                .foregroundStyle(.secondary)
+        }
+    }
+
     /// Starts with the first day of the week in the user's region.
-    private var weekdayBars: [AverageChart.Bar] {
+    private func weekdayBars(_ values: [TimeInterval]) -> [AverageChart.Bar] {
         let calendar = Calendar.current
         return (0..<7).map { offset in
             let day = (calendar.firstWeekday - 1 + offset) % 7
             return .init(
                 id: "\(day)", label: calendar.shortWeekdaySymbols[day], name: calendar.weekdaySymbols[day],
-                seconds: stats.weekdays[day]
+                seconds: values[day]
             )
         }
     }
 
-    private var hourBars: [AverageChart.Bar] {
-        stats.hours.enumerated().map { hour, seconds in
+    private func hourBars(_ values: [TimeInterval]) -> [AverageChart.Bar] {
+        values.enumerated().map { hour, seconds in
             .init(
                 id: "\(hour)", label: "\(hour)", name: String(format: "%02d:00–%02d:00", hour, hour + 1),
                 seconds: seconds
@@ -254,12 +345,16 @@ private func axisStep(for longest: TimeInterval) -> TimeInterval {
     return steps.first { longest / $0 <= 4 } ?? (longest / 4 / 36000).rounded(.up) * 36000
 }
 
+private func signedDuration(_ seconds: TimeInterval) -> String {
+    (seconds < 0 ? "−" : "") + formatDuration(abs(seconds))
+}
+
 @AxisContentBuilder
-private func durationAxis(step: TimeInterval, top: TimeInterval) -> some AxisContent {
-    AxisMarks(values: Array(stride(from: 0, through: top, by: step))) { value in
+private func durationAxis(step: TimeInterval, bottom: TimeInterval = 0, top: TimeInterval) -> some AxisContent {
+    AxisMarks(values: Array(stride(from: bottom, through: top, by: step))) { value in
         AxisGridLine(stroke: StrokeStyle(lineWidth: 1))
         AxisValueLabel {
-            if let seconds = value.as(Double.self) { Text(formatDuration(seconds)) }
+            if let seconds = value.as(Double.self) { Text(signedDuration(seconds)) }
         }
     }
 }
@@ -274,7 +369,7 @@ private struct ChartTooltip: View {
             ForEach(rows, id: \.name) { row in
                 HStack(spacing: 6) {
                     if let color = row.color { Circle().fill(color).frame(width: 8, height: 8) }
-                    Text(formatDuration(row.seconds)).font(.callout.bold())
+                    Text(signedDuration(row.seconds)).font(.callout.bold())
                     Text(row.name).font(.callout)
                 }
             }
@@ -299,9 +394,11 @@ private struct AverageChart: View {
     @ViewState private var hoveredID: String?
 
     var body: some View {
-        let longest = bars.map(\.seconds).max() ?? 0
-        let step = axisStep(for: longest)
-        let top = max(step, (longest / step).rounded(.up) * step)
+        let highest = max(bars.map(\.seconds).max() ?? 0, 0)
+        let lowest = min(bars.map(\.seconds).min() ?? 0, 0)
+        let step = axisStep(for: highest - lowest)
+        let bottom = (lowest / step).rounded(.down) * step
+        let top = max(bottom == 0 ? step : 0, (highest / step).rounded(.up) * step)
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
             Chart {
@@ -310,11 +407,16 @@ private struct AverageChart: View {
                         x: .value("Time", bar.id), y: .value("Average", bar.seconds),
                         width: .fixed(bars.count > 7 ? 6 : 20)
                     )
-                    .foregroundStyle(ProjectColors.palette[0])
+                    .foregroundStyle(ProjectColors.palette[bar.seconds < 0 ? 7 : 0])
                     .opacity(hoveredID == nil || hoveredID == bar.id ? 1 : 0.45)
-                    .clipShape(BarPart(isTop: true, hasPartBelow: false))
+                    .clipShape(bar.seconds < 0
+                        ? AnyShape(UnevenRoundedRectangle(bottomLeadingRadius: 4, bottomTrailingRadius: 4))
+                        : AnyShape(BarPart(isTop: true, hasPartBelow: false)))
                     .accessibilityLabel(bar.name)
-                    .accessibilityValue(formatDuration(bar.seconds))
+                    .accessibilityValue(signedDuration(bar.seconds))
+                }
+                if bottom < 0 {
+                    RuleMark(y: .value("Average", 0)).lineStyle(StrokeStyle(lineWidth: 1)).foregroundStyle(.secondary)
                 }
                 if let hovered = bars.first(where: { $0.id == hoveredID }) {
                     RuleMark(x: .value("Time", hovered.id))
@@ -325,7 +427,7 @@ private struct AverageChart: View {
                 }
             }
             .chartXScale(domain: bars.map(\.id))
-            .chartYScale(domain: 0...top)
+            .chartYScale(domain: bottom...top)
             .chartXSelection(value: $hoveredID)
             .chartXAxis {
                 // Charts ignores a shorter list of values here, so skip labels instead.
@@ -335,7 +437,7 @@ private struct AverageChart: View {
                     }
                 }
             }
-            .chartYAxis { durationAxis(step: step, top: top) }
+            .chartYAxis { durationAxis(step: step, bottom: bottom, top: top) }
             .frame(height: 110)
         }
     }
@@ -358,7 +460,7 @@ private struct ProjectChart: View {
 
     /// In the order of the colors, which keeps neighboring parts easy to tell apart.
     private var series: [Series] {
-        let used = stats.projects.filter { $0.seconds > 0 }
+        let used = stats.groups.filter { $0.seconds > 0 }
         var result = used.filter { $0.id.flatMap { colors.slots[$0] } != nil }
             .sorted { colors.slots[$0.id!]! < colors.slots[$1.id!]! }
             .map { Series(id: $0.id!.uuidString, name: $0.project!.name, color: colors.color(for: $0.id), projects: [$0.id]) }
@@ -478,45 +580,85 @@ private struct RankedList: View {
         var seconds: TimeInterval
         var machineSeconds: TimeInterval
         var icon: NSImage?
+        var children: [Row] = []
     }
 
     let title: String
     let rows: [Row]
     let total: TimeInterval
     @ViewState private var showsAll = false
+    /// Outermost rows are open unless closed; deeper ones are closed unless opened.
+    @ViewState private var toggled: Set<String> = []
     private static let shortCount = 10
+
+    private struct VisibleRow: Identifiable {
+        var row: Row
+        var depth: Int
+        var isOpen: Bool
+        var id: String { row.id }
+    }
+
+    private func visible(_ rows: [Row], depth: Int = 0) -> [VisibleRow] {
+        rows.flatMap { row in
+            let isOpen = !row.children.isEmpty && (depth == 0) != toggled.contains(row.id)
+            return [VisibleRow(row: row, depth: depth, isOpen: isOpen)]
+                + (isOpen ? visible(row.children, depth: depth + 1) : [])
+        }
+    }
 
     var body: some View {
         let longest = max(rows.map(\.seconds).max() ?? 0, 1)
+        let all = visible(rows)
+        let isNested = rows.contains { !$0.children.isEmpty }
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
-            ForEach(showsAll ? rows[...] : rows.prefix(Self.shortCount)) { row in
+            ForEach(showsAll ? all[...] : all.prefix(Self.shortCount)) { item in
                 VStack(spacing: 3) {
                     HStack {
-                        if let icon = row.icon {
+                        if isNested { disclosure(item) }
+                        if let icon = item.row.icon {
                             Image(nsImage: icon).resizable().frame(width: 18, height: 18).accessibilityHidden(true)
                         }
-                        Text(row.name).lineLimit(1).help(row.name)
+                        Text(item.row.name).lineLimit(1).truncationMode(.middle).help(item.row.name)
                         Spacer()
-                        Durations(seconds: row.seconds, machineSeconds: row.machineSeconds)
-                        Text((total > 0 ? row.seconds / total : 0).formatted(.percent.precision(.fractionLength(0))))
+                        Durations(seconds: item.row.seconds, machineSeconds: item.row.machineSeconds)
+                        Text((total > 0 ? item.row.seconds / total : 0)
+                            .formatted(.percent.precision(.fractionLength(0))))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                             .frame(width: 40, alignment: .trailing)
                     }
                     GeometryReader { space in
                         Capsule().fill(ProjectColors.palette[0])
-                            .frame(width: max(2, space.size.width * row.seconds / longest))
+                            .frame(width: max(2, space.size.width * item.row.seconds / longest))
                     }
                     .frame(height: 4)
                     .accessibilityHidden(true)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
             }
-            if rows.count > Self.shortCount {
-                Button(showsAll ? "Show Less" : "Show All \(rows.count)") { showsAll.toggle() }
+            if all.count > Self.shortCount {
+                Button(showsAll ? "Show Less" : "Show All \(all.count)") { showsAll.toggle() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func disclosure(_ item: VisibleRow) -> some View {
+        Button {
+            if toggled.remove(item.id) == nil { toggled.insert(item.id) }
+        } label: {
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .rotationEffect(.degrees(item.isOpen ? 90 : 0))
+                .frame(width: 12, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(item.row.children.isEmpty ? 0 : 1)
+        .disabled(item.row.children.isEmpty)
+        .accessibilityHidden(item.row.children.isEmpty)
+        .accessibilityLabel(item.isOpen ? "Close \(item.row.name)" : "Open \(item.row.name)")
+        .padding(.leading, CGFloat(item.depth) * 16)
     }
 }

@@ -95,7 +95,12 @@ public final class ActivityStore {
         try execute("DROP INDEX IF EXISTS segment_ended_at")
         try execute("CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         try execute("CREATE TABLE IF NOT EXISTS imported_file (path TEXT PRIMARY KEY, digest TEXT NOT NULL)")
-        try execute("PRAGMA user_version = 5")
+        // Added in version 6. The source is the device name that came with imported time.
+        try addColumn("source", "TEXT NOT NULL DEFAULT ''", to: "segment")
+        try addColumn("parent", "TEXT NOT NULL DEFAULT ''", to: "project")
+        try addColumn("productivity", "REAL NOT NULL DEFAULT 0", to: "project")
+        try execute("CREATE TABLE IF NOT EXISTS device_name (device TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        try execute("PRAGMA user_version = 6")
     }
 
     private func addColumn(_ column: String, _ definition: String, to table: String) throws {
@@ -150,12 +155,16 @@ public final class ActivityStore {
     /// Call inside a transaction.
     func replaceProjects(_ projects: [Project], updatedAt: Date) throws {
         try run("DELETE FROM project", [])
-        for (position, project) in projects.map(\.cleaned).enumerated() {
+        for (position, project) in projects.map(\.cleaned).inTreeOrder().enumerated() {
             try run(
-                "INSERT INTO project (id, position, name, keywords, apps) VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO project (id, position, name, keywords, apps, parent, productivity)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
                 [
                     .text(project.id.uuidString), .int(Int64(position)), .text(project.name),
                     .text(project.keywords.joined(separator: "\n")), .text(project.apps.joined(separator: "\n")),
+                    .text(project.parentID?.uuidString ?? ""), .double(project.productivity),
                 ]
             )
         }
@@ -232,12 +241,13 @@ public final class ActivityStore {
     }
 
     public func projects() throws -> [Project] {
-        try query("SELECT id, name, keywords, apps FROM project ORDER BY position", []) {
+        try query("SELECT id, name, keywords, apps, parent, productivity FROM project ORDER BY position", []) {
             Project(
                 id: UUID(uuidString: Self.text($0, 0)) ?? UUID(),
                 name: Self.text($0, 1),
                 keywords: Self.text($0, 2).split(separator: "\n").map(String.init),
-                apps: Self.text($0, 3).split(separator: "\n").map(String.init)
+                apps: Self.text($0, 3).split(separator: "\n").map(String.init),
+                parentID: UUID(uuidString: Self.text($0, 4)), productivity: sqlite3_column_double($0, 5)
             )
         }
     }
@@ -245,7 +255,7 @@ public final class ActivityStore {
     // MARK: SQLite plumbing
 
     enum Value {
-        case date(Date), text(String), int(Int64)
+        case date(Date), text(String), int(Int64), double(Double)
     }
 
     @discardableResult
@@ -283,6 +293,7 @@ public final class ActivityStore {
             case .date(let date): status = sqlite3_bind_double(statement, index, date.timeIntervalSince1970)
             case .text(let text): status = sqlite3_bind_text(statement, index, text, -1, Self.transient)
             case .int(let int): status = sqlite3_bind_int64(statement, index, int)
+            case .double(let double): status = sqlite3_bind_double(statement, index, double)
             }
             guard status == SQLITE_OK else { throw lastError(sql) }
         }

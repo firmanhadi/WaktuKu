@@ -9,24 +9,29 @@ struct ProjectsEditor: View {
     @ViewState private var selection: Project.ID?
     @ViewState private var errorMessage: String?
 
+    private static let ratings: [(value: Double, name: String)] = [
+        (1, "Very productive"), (0.5, "Productive"), (0, "Neutral"), (-0.5, "Unproductive"), (-1, "Very unproductive"),
+    ]
+
     init(projects: [Project]) {
-        _projects = ViewState(initialValue: projects)
+        _projects = ViewState(initialValue: projects.inTreeOrder())
         _selection = ViewState(initialValue: projects.first?.id)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 16) {
-                sidebar.frame(width: 200)
+                sidebar.frame(width: 220)
                 detail.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
             }
             HStack {
-                Text("If keywords from several projects match, the highest in the list gets the time.")
+                Text("If keywords from several projects match, the highest in the list gets the time, or a project inside it that matches too.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -36,14 +41,16 @@ struct ProjectsEditor: View {
             }
         }
         .padding()
-        .frame(width: 640, height: 480)
+        .frame(width: 680, height: 580)
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
             List(selection: $selection) {
                 ForEach(projects) { project in
-                    Text(isBlank(project.name) ? "Untitled" : project.name).tag(project.id)
+                    Text(isBlank(project.name) ? "Untitled" : project.name)
+                        .padding(.leading, CGFloat(projects.path(to: project.id).count - 1) * 14)
+                        .tag(project.id)
                 }
             }
             .border(.separator)
@@ -71,6 +78,17 @@ struct ProjectsEditor: View {
             VStack(alignment: .leading, spacing: 8) {
                 TextField("Name", text: binding(id, \.name, default: ""))
                     .textFieldStyle(.roundedBorder)
+                Picker("Inside", selection: parent(of: id)) {
+                    Text("No other project").tag(Project.ID?.none)
+                    // A project cannot be inside itself.
+                    ForEach(projects.filter { !projects.path(to: $0.id).contains { $0.id == id } }) { choice in
+                        Text(projects.path(to: choice.id).map(\.name).joined(separator: " › "))
+                            .tag(Project.ID?.some(choice.id))
+                    }
+                }
+                Picker("Rating", selection: binding(id, \.productivity, default: 0)) {
+                    ForEach(Self.ratings, id: \.value) { Text($0.name).tag($0.value) }
+                }
                 Text("Keywords, one per line")
                 TextEditor(text: keywordText(id))
                     .font(.body)
@@ -127,6 +145,17 @@ struct ProjectsEditor: View {
         )
     }
 
+    private func parent(of id: Project.ID) -> Binding<Project.ID?> {
+        let parent = binding(id, \.parentID, default: nil)
+        return Binding(
+            get: { parent.wrappedValue },
+            set: {
+                parent.wrappedValue = $0
+                projects = projects.inTreeOrder()
+            }
+        )
+    }
+
     private func keywordText(_ id: Project.ID) -> Binding<String> {
         let keywords = binding(id, \.keywords, default: [])
         return Binding(
@@ -147,17 +176,16 @@ struct ProjectsEditor: View {
 
     private func remove() {
         guard let index = selectedIndex else { return }
-        projects.remove(at: index)
+        projects = projects.removing(projects[index].id)
         selection = projects.isEmpty ? nil : projects[min(index, projects.count - 1)].id
     }
 
     private func canMove(_ offset: Int) -> Bool {
-        selectedIndex.map { projects.indices.contains($0 + offset) } ?? false
+        selection.flatMap { projects.moving($0, by: offset) } != nil
     }
 
     private func move(_ offset: Int) {
-        guard let index = selectedIndex, canMove(offset) else { return }
-        projects.swapAt(index, index + offset)
+        if let moved = selection.flatMap({ projects.moving($0, by: offset) }) { projects = moved }
     }
 
     private func save() {
