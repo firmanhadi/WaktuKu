@@ -8,7 +8,15 @@ struct DashboardView: View {
     @ViewState private var date = Date()
     @ViewState private var followsNow = true
     @ViewState private var report: Report?
+    @ViewState private var projectTotals: [ProjectTotal] = []
+    @ViewState private var grouping = Grouping.apps
+    @ViewState private var isEditingProjects = false
     @ViewState private var errorMessage: String?
+
+    private enum Grouping: String, CaseIterable {
+        case apps = "Apps"
+        case projects = "Projects"
+    }
 
     private struct Query: Equatable {
         var period: Period
@@ -29,10 +37,8 @@ struct DashboardView: View {
                 if report.apps.isEmpty {
                     ContentUnavailableView("Nothing recorded", systemImage: "clock")
                 } else {
-                    List(report.apps) { app in
-                        AppRow(app: app, interval: report.interval, revision: tracker.revision)
-                    }
-                    .listStyle(.inset)
+                    groupingControls
+                    breakdown(report)
                 }
             }
             Spacer(minLength: 0)
@@ -40,6 +46,42 @@ struct DashboardView: View {
         .padding()
         .frame(minWidth: 520, minHeight: 480)
         .task(id: Query(period: period, date: date, revision: tracker.revision)) { load() }
+        .sheet(isPresented: $isEditingProjects) {
+            ProjectsEditor(projects: tracker.projects)
+        }
+    }
+
+    private var groupingControls: some View {
+        HStack {
+            Picker("Group by", selection: $grouping) {
+                ForEach(Grouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            Spacer()
+            Button("Edit Projects…") { isEditingProjects = true }
+        }
+    }
+
+    @ViewBuilder
+    private func breakdown(_ report: Report) -> some View {
+        switch grouping {
+        case .apps:
+            List(report.apps) { app in
+                AppRow(app: app, interval: report.interval, revision: tracker.revision)
+            }
+            .listStyle(.inset)
+        case .projects where tracker.projects.isEmpty:
+            ContentUnavailableView(
+                "No projects yet",
+                systemImage: "folder",
+                description: Text("Add a project with keywords to sort your time, including time already recorded.")
+            )
+        case .projects:
+            List(projectTotals) { ProjectRow(total: $0) }
+                .listStyle(.inset)
+        }
     }
 
     private var controls: some View {
@@ -89,7 +131,9 @@ struct DashboardView: View {
         // Keep showing today when the window stays open past midnight.
         if followsNow, !isCurrent { date = Date() }
         do {
-            report = try tracker.report(period, containing: date)
+            let report = try tracker.report(period, containing: date)
+            projectTotals = try report.map { try tracker.projectTotals(in: $0.interval) } ?? []
+            self.report = report
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -121,6 +165,39 @@ private struct AppRow: View {
             }
         } label: {
             AppLabel(app: app)
+        }
+    }
+}
+
+private struct ProjectRow: View {
+    let total: ProjectTotal
+    @ViewState private var isExpanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            if isExpanded {
+                ForEach(total.usages.prefix(50)) { usage in
+                    HStack {
+                        Text(usage.title.isEmpty ? "(no title)" : usage.title)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(usage.title)
+                        Spacer()
+                        Text(usage.appName).lineLimit(1)
+                        Text(formatDuration(usage.seconds))
+                            .monospacedDigit()
+                            .frame(minWidth: 56, alignment: .trailing)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
+        } label: {
+            HStack {
+                Label(total.project?.name ?? "Unassigned", systemImage: total.project == nil ? "questionmark.folder" : "folder")
+                    .lineLimit(1)
+                Spacer()
+                Text(formatDuration(total.seconds)).monospacedDigit().foregroundStyle(.secondary)
+            }
         }
     }
 }

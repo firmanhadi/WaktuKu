@@ -120,6 +120,69 @@ private func seconds(_ store: ActivityStore) throws -> [String: TimeInterval] {
     #expect(try seconds(try ActivityStore(path: path)) == ["test.editor": 10])
 }
 
+private func project(for title: String, app: String = "Safari", _ projects: [Project]) -> String? {
+    ProjectClassifier(projects: projects).project(appName: app, title: title)?.name
+}
+
+@Test(arguments: [
+    ("paper", "Papers - Library", true),
+    ("paper", "draft_paper2.docx", true),
+    ("paper", "newspaper", false),
+    ("TA", "Bimbingan TA - Budi", true),
+    ("TA", "table of data", false),
+    ("skripsi", "SKRIPSI bab 1", true),
+    ("resume", "Résumé.pdf", true),
+    ("undip.ac.id", "https://sso.undip.ac.id/login", true),
+    (".ipynb", "analysis.ipynb", true),
+    ("remote sensing", "Intro to Remote Sensing", true),
+    ("  padded  ", "a padded title", true),
+    ("", "anything", false),
+    ("   ", "anything", false),
+])
+func keywordMatching(keyword: String, title: String, expected: Bool) {
+    #expect((project(for: title, [Project(name: "P", keywords: [keyword])]) != nil) == expected)
+}
+
+@Test func firstMatchingProjectWins() {
+    let teaching = Project(name: "Teaching", keywords: ["kuliah"])
+    let research = Project(name: "Research", keywords: ["GIS", "QGIS"])
+    #expect(project(for: "Kuliah GIS", [teaching, research]) == "Teaching")
+    #expect(project(for: "Kuliah GIS", [research, teaching]) == "Research")
+    #expect(project(for: "", app: "QGIS", [teaching, research]) == "Research")
+    #expect(project(for: "News", [teaching, research]) == nil)
+}
+
+@Test func projectTotalsAddUpToAllTime() throws {
+    let (store, recorder) = try makeRecorder()
+    let mail = Activity(bundleID: "test.mail", appName: "Mail", title: "Inbox")
+    for (second, activity) in [(0.0, editor), (5, browser), (15, mail), (30, mail)] {
+        try recorder.record(.active(activity), at: at(second))
+    }
+    let work = Project(name: "Work", keywords: ["a.txt"])
+    let reading = Project(name: "Reading", keywords: ["news"])
+    let totals = ProjectClassifier(projects: [work, reading]).totals(try store.usages(in: everything))
+    #expect(totals.map { $0.project?.name } == ["Reading", "Work", nil])
+    #expect(totals.map(\.seconds) == [10, 5, 15])
+    #expect(totals.last?.usages.map(\.title) == ["Inbox"])
+}
+
+@Test func projectsKeepOrderAndActivity() throws {
+    let (store, recorder) = try makeRecorder()
+    try recorder.record(.active(editor), at: at(0))
+    try recorder.record(.active(editor), at: at(10))
+    let first = Project(name: " Teaching ", keywords: [" kuliah ", "", "ujian"])
+    let second = Project(name: "Admin")
+    try store.saveProjects([first, second])
+    try store.saveProjects([second, first])
+    #expect(try store.projects() == [
+        Project(id: second.id, name: "Admin"),
+        Project(id: first.id, name: "Teaching", keywords: ["kuliah", "ujian"]),
+    ])
+    try store.saveProjects([])
+    #expect(try store.projects().isEmpty)
+    #expect(try seconds(store) == ["test.editor": 10])
+}
+
 @Test func durationsAreReadable() {
     #expect(formatDuration(0) == "0m")
     #expect(formatDuration(30) == "<1m")

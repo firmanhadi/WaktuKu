@@ -12,6 +12,7 @@ final class Tracker: ObservableObject {
     @Published private(set) var today: Report?
     @Published private(set) var canReadTitles = ActivitySampler.canReadTitles
     @Published private(set) var errorMessage: String?
+    @Published private(set) var projects: [Project] = []
     @Published private(set) var launchesAtLogin = SMAppService.mainApp.status == .enabled
 
     @Published var isPaused = false {
@@ -26,6 +27,7 @@ final class Tracker: ObservableObject {
 
     private var store: ActivityStore?
     private var recorder: ActivityRecorder?
+    private var classifier = ProjectClassifier(projects: [])
     private var suspensions: Set<Suspension> = []
     private var timer: Timer?
 
@@ -37,6 +39,7 @@ final class Tracker: ObservableObject {
             let store = try ActivityStore(path: try Self.databaseURL().path)
             self.store = store
             recorder = ActivityRecorder(store: store)
+            try loadProjects()
         } catch {
             errorMessage = error.localizedDescription
             return
@@ -58,6 +61,21 @@ final class Tracker: ObservableObject {
 
     func titles(for app: AppTotal, in interval: DateInterval) throws -> [TitleTotal] {
         try store?.titleTotals(bundleID: app.bundleID, in: interval) ?? []
+    }
+
+    func projectTotals(in interval: DateInterval) throws -> [ProjectTotal] {
+        classifier.totals(try store?.usages(in: interval) ?? [])
+    }
+
+    func saveProjects(_ projects: [Project]) throws {
+        try store?.saveProjects(projects)
+        try loadProjects()
+        revision += 1
+    }
+
+    private func loadProjects() throws {
+        projects = try store?.projects() ?? []
+        classifier = ProjectClassifier(projects: projects)
     }
 
     func setLaunchesAtLogin(_ enabled: Bool) {

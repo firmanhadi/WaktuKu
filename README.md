@@ -7,6 +7,7 @@ A small, private time tracker for the macOS menu bar. It records which app and w
 - Records the active app and window title every 5 seconds
 - Leaves out idle time, sleep, and time when the screen is locked
 - Shows a day by hour and a week by day, with a breakdown per app and window title
+- Sorts time into projects by keywords
 - Pause, idle limit, and launch at login from the menu bar
 
 ## Build
@@ -28,6 +29,17 @@ swift test --scratch-path ~/Library/Caches/WaktuKu-build/debug \
 ```
 
 The `-plugin-path` part is only needed without Xcode, because SwiftPM does not find the Swift Testing plugin by itself.
+
+## Projects
+
+In the dashboard, choose **Projects**, then **Edit Projects…**. Give each project keywords, one per line, that appear in its app names or window titles.
+
+- Upper and lower case and accents don't matter.
+- A keyword matches words that start with it: `paper` finds "Papers" and "paper2", but not "newspaper".
+- Keywords of up to 3 characters must match a whole word: `TA` does not find "table".
+- When several projects match, the one highest in the list gets the time.
+
+Rules apply when a report is shown, so they also sort time you have already recorded. Anything that matches no project is listed under **Unassigned**.
 
 ## Permissions
 
