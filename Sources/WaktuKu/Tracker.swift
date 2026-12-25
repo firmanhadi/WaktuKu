@@ -85,16 +85,16 @@ final class Tracker: ObservableObject {
         revision += 1
     }
 
-    func assign(app bundleID: String, to project: Project.ID?) throws {
-        try saveProjects(projects.assigning(app: bundleID, to: project))
+    func assign(_ assignment: Assignment, to project: Project.ID?) throws {
+        try saveProjects(projects.assigning(assignment, to: project))
     }
 
     /// Ignores blank names.
-    func addProject(named name: String, app bundleID: String?) throws {
+    func addProject(named name: String, with assignment: Assignment?) throws {
         guard !name.allSatisfy(\.isWhitespace) else { return }
         let project = Project(name: name)
         var projects = projects + [project]
-        if let bundleID { projects = projects.assigning(app: bundleID, to: project.id) }
+        if let assignment { projects = projects.assigning(assignment, to: project.id) }
         try saveProjects(projects)
     }
 

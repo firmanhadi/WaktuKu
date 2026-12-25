@@ -6,24 +6,27 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
     public var keywords: [String]
     /// Bundle IDs of the apps assigned to this project.
     public var apps: [String]
+    /// Pages and other windows assigned to this project, without the parts that `PageTitle` removes.
+    public var titles: [String]
     /// The project this one is inside of.
     public var parentID: UUID?
     /// From -1, unproductive, to 1, productive.
     public var productivity: Double
 
     public init(
-        id: UUID = UUID(), name: String, keywords: [String] = [], apps: [String] = [],
+        id: UUID = UUID(), name: String, keywords: [String] = [], apps: [String] = [], titles: [String] = [],
         parentID: UUID? = nil, productivity: Double = 0
     ) {
         self.id = id
         self.name = name
         self.keywords = keywords
         self.apps = apps
+        self.titles = titles
         self.parentID = parentID
         self.productivity = productivity
     }
 
-    /// Lists synced by older versions have no parents and ratings.
+    /// Lists synced by older versions have no parents, ratings and titles.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -31,6 +34,7 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
             name: try values.decode(String.self, forKey: .name),
             keywords: try values.decode([String].self, forKey: .keywords),
             apps: try values.decode([String].self, forKey: .apps),
+            titles: try values.decodeIfPresent([String].self, forKey: .titles) ?? [],
             parentID: try values.decodeIfPresent(UUID.self, forKey: .parentID),
             productivity: try values.decodeIfPresent(Double.self, forKey: .productivity) ?? 0
         )
@@ -41,11 +45,52 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
         var project = self
         project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         project.keywords = keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        project.titles = titles.map(PageTitle.normalize).filter { !$0.isEmpty }
         return project
     }
 }
 
+/// Something that can be put in a project. It is in one project at most.
+public enum Assignment: Equatable, Sendable {
+    case app(_ bundleID: String)
+    /// Only the pages or windows with these titles, in any app.
+    case titles([String])
+    /// Everything with this word or name.
+    case keyword(String)
+}
+
 extension [Project] {
+    /// Moves it to a project, or out of all projects when `id` is nil.
+    public func assigning(_ assignment: Assignment, to id: Project.ID?) -> [Project] {
+        switch assignment {
+        case .app(let bundleID):
+            return assigning(app: bundleID, to: id)
+        case .titles(let titles):
+            return moving(titles.map(PageTitle.normalize).filter { !$0.isEmpty }, in: \.titles, to: id)
+        case .keyword(let keyword):
+            return moving([keyword], in: \.keywords, to: id)
+        }
+    }
+
+    /// The project that a page or window with this title is assigned to, not counting keywords.
+    public func owner(ofTitle title: String) -> Project? {
+        let key = PageTitle.key(title)
+        return first { $0.titles.contains { ProjectClassifier.fold($0) == key } }
+    }
+
+    private func moving(
+        _ values: [String], in path: WritableKeyPath<Project, [String]>, to id: Project.ID?
+    ) -> [Project] {
+        var keys: Set<String> = []
+        let values = values.filter { keys.insert(ProjectClassifier.fold($0)).inserted }
+        return map { project in
+            var project = project
+            project[keyPath: path].removeAll { keys.contains(ProjectClassifier.fold($0)) }
+            if project.id == id { project[keyPath: path] += values }
+            return project
+        }
+    }
+
     /// Moves an app to a project, or out of all projects when `id` is nil. An app is in one project at most.
     public func assigning(app bundleID: String, to id: Project.ID?) -> [Project] {
         map { project in
@@ -182,6 +227,9 @@ public struct ProjectNode: Identifiable, Equatable, Sendable {
 /// Without a matching keyword, it is the project the app is assigned to. Imported time keeps the project it came
 /// with, as long as that project exists.
 ///
+/// A page or window that is assigned to a project itself goes there in any case, except for the time covered by an
+/// imported manual entry.
+///
 /// Matching ignores case and accents. A keyword matches words that start with it, so "paper" finds
 /// "Papers" and "paper2". Keywords of up to 3 characters must match a whole word: "TA" does not find "table".
 public final class ProjectClassifier {
@@ -194,6 +242,7 @@ public final class ProjectClassifier {
     private let projects: [Project]
     private let keywords: [[String]]
     private let appOwners: [String: Int]
+    private let titleOwners: [String: Int]
     private let positions: [Project.ID: Int]
     private let children: [Project.ID: [Int]]
     // The same titles come back every few seconds while the dashboard is open.
@@ -210,6 +259,10 @@ public final class ProjectClassifier {
         }
         appOwners = Dictionary(
             projects.enumerated().flatMap { index, project in project.apps.map { ($0, index) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        titleOwners = Dictionary(
+            projects.enumerated().flatMap { index, project in project.titles.map { (Self.fold($0), index) } },
             uniquingKeysWith: { first, _ in first }
         )
     }
@@ -240,12 +293,22 @@ public final class ProjectClassifier {
 
     /// The project's place in the list, or nil for unassigned time.
     func position(of usage: Usage) -> Int? {
-        usage.importedProject.flatMap { positions[$0] }
+        let imported = usage.importedProject.flatMap { positions[$0] }
+        if imported != nil, usage.entry.isEmpty, let owner = titleOwner(usage.title) { return owner }
+        return imported
             ?? index(Key(bundleID: usage.bundleID, appName: usage.appName, title: usage.title))
+    }
+
+    private func titleOwner(_ title: String) -> Int? {
+        titleOwners.isEmpty || title.isEmpty ? nil : titleOwners[PageTitle.key(title)]
     }
 
     private func index(_ key: Key) -> Int? {
         if let known = cache[key] { return known }
+        if let owner = titleOwner(key.title) {
+            cache.updateValue(owner, forKey: key)
+            return owner
+        }
         let text = Self.fold(key.appName + "\n" + key.title)
         func matches(_ index: Int) -> Bool { keywords[index].contains { Self.matches($0, in: text) } }
         var index = projects.indices.first(where: matches)

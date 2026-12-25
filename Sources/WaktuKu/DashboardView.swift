@@ -13,7 +13,10 @@ struct DashboardView: View {
     @ViewState private var isEditingProjects = false
     @ViewState private var isNamingProject = false
     @ViewState private var newProjectName = ""
-    @ViewState private var newProjectApp: AppTotal?
+    @ViewState private var newProjectContent: Assignment?
+    /// Titles without counters and browser names, as they are assigned.
+    @ViewState private var selectedTitles: Set<String> = []
+    @ViewState private var pageProjects = PageProjects()
     @ViewState private var errorMessage: String?
 
     private enum Grouping: String, CaseIterable {
@@ -59,20 +62,30 @@ struct DashboardView: View {
         .alert("New Project", isPresented: $isNamingProject) {
             TextField("Name", text: $newProjectName)
             Button("Create") {
-                attempt { try tracker.addProject(named: newProjectName, app: newProjectApp?.bundleID) }
+                attempt { try tracker.addProject(named: newProjectName, with: newProjectContent)
+                    selectedTitles = [] }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            if let newProjectApp { Text("\(newProjectApp.appName) will be assigned to it.") }
+            switch newProjectContent {
+            case .app(let bundleID): Text("\(AppIcons.name(for: bundleID)) will be assigned to it.")
+            case .titles(let titles) where titles.count > 1: Text("\(titles.count) pages will be assigned to it.")
+            case .titles(let titles): Text("“\(titles.first ?? "")” will be assigned to it.")
+            case .keyword(let keyword): Text("Everything with “\(keyword)” will be assigned to it.")
+            case nil: EmptyView()
+            }
         }
     }
 
-    private func assign(_ bundleID: String, to project: Project.ID?) {
-        attempt { try tracker.assign(app: bundleID, to: project) }
+    private func assign(_ assignment: Assignment, to project: Project.ID?) {
+        attempt {
+            try tracker.assign(assignment, to: project)
+            if case .titles = assignment { selectedTitles = [] }
+        }
     }
 
-    private func nameNewProject(for app: AppTotal?) {
-        newProjectApp = app
+    private func nameNewProject(for content: Assignment?) {
+        newProjectContent = content
         newProjectName = ""
         isNamingProject = true
     }
@@ -94,6 +107,18 @@ struct DashboardView: View {
             .labelsHidden()
             .fixedSize()
             Spacer()
+            if !selectedTitles.isEmpty {
+                Text("\(selectedTitles.count) selected").foregroundStyle(.secondary)
+                Menu("Assign") {
+                    let titles = Assignment.titles(selectedTitles.sorted())
+                    ProjectChoices(current: nil) { assign(titles, to: $0) }
+                    Button("Remove from Project") { assign(titles, to: nil) }
+                    Divider()
+                    Button("New Project…") { nameNewProject(for: titles) }
+                }
+                .fixedSize()
+                Button("Clear") { selectedTitles = [] }
+            }
             Button("Edit Projects…") { isEditingProjects = true }
         }
     }
@@ -105,32 +130,32 @@ struct DashboardView: View {
             HStack(spacing: 12) {
                 List(report.apps) { app in
                     AppRow(
-                        app: app, interval: report.interval, revision: tracker.revision,
-                        assign: { assign(app.bundleID, to: $0) }, newProject: { nameNewProject(for: app) }
+                        app: app, interval: report.interval, revision: tracker.revision, pageProjects: pageProjects,
+                        selectedTitles: $selectedTitles, assign: assign, newProject: nameNewProject
                     )
                 }
                 .listStyle(.inset)
-                projectPanel(report).frame(width: 200)
+                projectPanel.frame(width: 200)
             }
         case .projects where tracker.projects.isEmpty:
             ContentUnavailableView(
                 "No projects yet",
                 systemImage: "folder",
-                description: Text("Assign apps to a project, or add keywords. This also sorts time already recorded.")
+                description: Text("Assign apps or pages to a project, or add keywords. This also sorts time already recorded.")
             )
         case .projects:
-            List(projectTree) { ProjectRow(node: $0) }
+            List(projectTree) { ProjectRow(node: $0, assign: assign, newProject: nameNewProject) }
                 .listStyle(.inset)
         }
     }
 
-    private func projectPanel(_ report: Report) -> some View {
+    private var projectPanel: some View {
         let seconds = secondsByProject(projectTree)
         return ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Drag apps to a project").font(.callout).foregroundStyle(.secondary)
+                Text("Drag apps or pages to a project").font(.callout).foregroundStyle(.secondary)
                 ForEach(tracker.projects) { project in
-                    AppDropTarget { assign($0, to: project.id) } content: {
+                    ProjectDropTarget { assign($0, to: project.id) } content: {
                         HStack {
                             Label(project.name, systemImage: "folder").lineLimit(1)
                             Spacer()
@@ -141,9 +166,7 @@ struct DashboardView: View {
                     }
                     .padding(.leading, CGFloat(tracker.projects.path(to: project.id).count - 1) * 12)
                 }
-                AppDropTarget { bundleID in
-                    nameNewProject(for: report.apps.first { $0.bundleID == bundleID })
-                } content: {
+                ProjectDropTarget { nameNewProject(for: $0) } content: {
                     Button { nameNewProject(for: nil) } label: {
                         Label("New Project…", systemImage: "plus")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -203,6 +226,7 @@ struct DashboardView: View {
     private func move(_ count: Int) {
         date = period.shift(date, by: count)
         followsNow = isCurrent
+        selectedTitles = []
     }
 
     private func load() {
@@ -211,6 +235,7 @@ struct DashboardView: View {
         do {
             let report = try tracker.report(period, containing: date)
             projectTree = try report.map { try tracker.projectTree(in: $0.interval) } ?? []
+            pageProjects = PageProjects(projectTree)
             self.report = report
             errorMessage = nil
         } catch {
@@ -219,9 +244,37 @@ struct DashboardView: View {
     }
 }
 
-/// Highlights while an app is dragged over it.
-private struct AppDropTarget<Content: View>: View {
-    let onDrop: (_ bundleID: String) -> Void
+/// Which project the time of each page went to.
+private struct PageProjects {
+    private struct Page: Hashable {
+        var bundleID: String
+        var title: String
+    }
+
+    private var projects: [Page: (project: Project?, seconds: TimeInterval)] = [:]
+
+    init(_ nodes: [ProjectNode] = []) { add(nodes) }
+
+    /// The one with the most time, because imported time can be in other projects than new time.
+    func project(bundleID: String, title: String) -> Project? {
+        projects[Page(bundleID: bundleID, title: title)]?.project
+    }
+
+    private mutating func add(_ nodes: [ProjectNode]) {
+        for node in nodes {
+            for usage in node.usages {
+                let page = Page(bundleID: usage.bundleID, title: usage.title)
+                let seconds = usage.seconds + usage.machineSeconds
+                if seconds > projects[page]?.seconds ?? -1 { projects[page] = (node.project, seconds) }
+            }
+            add(node.children)
+        }
+    }
+}
+
+/// Highlights while an app or page is dragged over it.
+private struct ProjectDropTarget<Content: View>: View {
+    let onDrop: (Assignment) -> Void
     @ViewBuilder let content: Content
     @ViewState private var isTargeted = false
 
@@ -235,21 +288,41 @@ private struct AppDropTarget<Content: View>: View {
             )
             .contentShape(Rectangle())
             .dropDestination(for: String.self) { items, _ in
-                // Text dragged in from other apps is not an app from the list.
-                guard let item = items.first, let bundleID = DraggedApp.bundleID(from: item) else { return false }
-                onDrop(bundleID)
+                // Text dragged in from other apps is not from the list.
+                guard let item = items.first, let assignment = DraggedItem.assignment(from: item) else { return false }
+                onDrop(assignment)
                 return true
             } isTargeted: { isTargeted = $0 }
     }
 }
 
-private enum DraggedApp {
-    private static let prefix = "waktuku-app:"
+private enum DraggedItem {
+    private static let appPrefix = "waktuku-app:"
+    private static let titlesPrefix = "waktuku-titles:"
 
-    static func text(for app: AppTotal) -> String { prefix + app.bundleID }
+    static func text(for app: AppTotal) -> String { appPrefix + app.bundleID }
+    static func text(for titles: [String]) -> String { titlesPrefix + titles.joined(separator: "\n") }
 
-    static func bundleID(from text: String) -> String? {
-        text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : nil
+    static func assignment(from text: String) -> Assignment? {
+        if text.hasPrefix(appPrefix) { return .app(String(text.dropFirst(appPrefix.count))) }
+        guard text.hasPrefix(titlesPrefix) else { return nil }
+        return .titles(text.dropFirst(titlesPrefix.count).split(separator: "\n").map(String.init))
+    }
+}
+
+/// All projects as menu items, with a check mark at the current one. Choosing that one again passes nil.
+private struct ProjectChoices: View {
+    @EnvironmentObject private var tracker: Tracker
+    let current: Project.ID?
+    let choose: (Project.ID?) -> Void
+
+    var body: some View {
+        ForEach(tracker.projects) { choice in
+            Toggle(tracker.projects.path(to: choice.id).map(\.name).joined(separator: " › "), isOn: Binding(
+                get: { choice.id == current },
+                set: { choose($0 ? choice.id : nil) }
+            ))
+        }
     }
 }
 
@@ -258,8 +331,10 @@ private struct AppRow: View {
     let app: AppTotal
     let interval: DateInterval
     let revision: Int
-    let assign: (Project.ID?) -> Void
-    let newProject: () -> Void
+    let pageProjects: PageProjects
+    @Binding var selectedTitles: Set<String>
+    let assign: (Assignment, Project.ID?) -> Void
+    let newProject: (Assignment) -> Void
     @ViewState private var isExpanded = false
 
     private var project: Project? {
@@ -269,59 +344,120 @@ private struct AppRow: View {
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             if isExpanded {
-                ForEach((try? tracker.titles(for: app, in: interval)) ?? []) { item in
-                    HStack {
-                        Text(item.title.isEmpty ? "(no title)" : item.title)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(item.title)
-                        Spacer()
-                        Durations(seconds: item.seconds, machineSeconds: item.machineSeconds)
-                    }
-                    .foregroundStyle(.secondary)
-                }
+                ForEach((try? tracker.titles(for: app, in: interval)) ?? []) { row($0) }
             }
         } label: {
             HStack {
                 AppLabel(app: app)
                     .contentShape(Rectangle())
-                    .draggable(DraggedApp.text(for: app)) {
+                    .draggable(DraggedItem.text(for: app)) {
                         Label { Text(app.appName) } icon: { Image(nsImage: AppIcons.icon(for: app.bundleID)) }
                             .padding(6)
                     }
-                Menu(project?.name ?? "Assign") { projectChoices }
+                Menu(project?.name ?? "Assign") { appChoices }
                     .menuStyle(.borderlessButton)
                     .frame(width: 110)
                     .accessibilityLabel("Project for \(app.appName)")
             }
-            .contextMenu { projectChoices }
+            .contextMenu { appChoices }
         }
     }
 
     @ViewBuilder
-    private var projectChoices: some View {
-        ForEach(tracker.projects) { choice in
-            Toggle(tracker.projects.path(to: choice.id).map(\.name).joined(separator: " › "), isOn: Binding(
-                get: { choice.id == project?.id },
-                set: { assign($0 ? choice.id : nil) }
-            ))
-        }
+    private var appChoices: some View {
+        ProjectChoices(current: project?.id) { assign(.app(app.bundleID), $0) }
         if project != nil {
-            Button("Remove from Project") { assign(nil) }
+            Button("Remove from Project") { assign(.app(app.bundleID), nil) }
         }
         Divider()
-        Button("New Project…", action: newProject)
+        Button("New Project…") { newProject(.app(app.bundleID)) }
+    }
+
+    @ViewBuilder
+    private func row(_ item: TitleTotal) -> some View {
+        let title = PageTitle.normalize(item.title)
+        if title.isEmpty {
+            HStack {
+                Text("(no title)")
+                Spacer()
+                Durations(seconds: item.seconds, machineSeconds: item.machineSeconds)
+            }
+            .foregroundStyle(.secondary)
+        } else {
+            // Dragging a selected page takes the others along.
+            let dragged = selectedTitles.contains(title) ? selectedTitles.sorted() : [title]
+            HStack {
+                Toggle("Select \(title)", isOn: Binding(
+                    get: { selectedTitles.contains(title) },
+                    set: { if $0 { selectedTitles.insert(title) } else { selectedTitles.remove(title) } }
+                ))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                HStack {
+                    Text(item.title).lineLimit(1).truncationMode(.middle).help(item.title)
+                    Spacer()
+                    Durations(seconds: item.seconds, machineSeconds: item.machineSeconds)
+                }
+                .contentShape(Rectangle())
+                .draggable(DraggedItem.text(for: dragged)) {
+                    Text(dragged.count > 1 ? "\(dragged.count) pages" : title).lineLimit(1).padding(6)
+                }
+                PageMenu(
+                    title: title, project: pageProjects.project(bundleID: app.bundleID, title: item.title),
+                    assign: assign, newProject: newProject
+                )
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Assigns one page or window, or everything from the same website.
+private struct PageMenu: View {
+    @EnvironmentObject private var tracker: Tracker
+    let title: String
+    /// Where its time is now, for whatever reason.
+    let project: Project?
+    let assign: (Assignment, Project.ID?) -> Void
+    let newProject: (Assignment) -> Void
+
+    var body: some View {
+        Menu(project?.name ?? "Assign") {
+            let owner = tracker.projects.owner(ofTitle: title)
+            Section("Only this page") {
+                ProjectChoices(current: owner?.id) { assign(.titles([title]), $0) }
+                if owner != nil {
+                    Button("Remove from Project") { assign(.titles([title]), nil) }
+                }
+                Button("New Project…") { newProject(.titles([title])) }
+            }
+            if let site = PageTitle.site(title) {
+                let siteOwner = tracker.projects.first { $0.keywords.contains(site) }
+                Section("All pages from the same site") {
+                    Menu("Everything with “\(site)”") {
+                        ProjectChoices(current: siteOwner?.id) { assign(.keyword(site), $0) }
+                        Divider()
+                        Button("New Project…") { newProject(.keyword(site)) }
+                    }
+                }
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .frame(width: 110)
+        .accessibilityLabel("Project for \(title)")
     }
 }
 
 private struct ProjectRow: View {
     let node: ProjectNode
+    let assign: (Assignment, Project.ID?) -> Void
+    let newProject: (Assignment) -> Void
     @ViewState private var isExpanded = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             if isExpanded {
-                ForEach(node.children) { ProjectRow(node: $0) }
+                ForEach(node.children) { ProjectRow(node: $0, assign: assign, newProject: newProject) }
                 ForEach(node.usages.prefix(50)) { usage in
                     HStack {
                         Text(usage.name ?? "(no title)")
@@ -331,6 +467,13 @@ private struct ProjectRow: View {
                         Spacer()
                         Text(usage.appName).lineLimit(1)
                         Durations(seconds: usage.seconds, machineSeconds: usage.machineSeconds)
+                        // Time covered by a manual entry stays in the project of that entry.
+                        if usage.entry.isEmpty, !usage.title.isEmpty {
+                            PageMenu(
+                                title: PageTitle.normalize(usage.title), project: node.project,
+                                assign: assign, newProject: newProject
+                            )
+                        }
                     }
                     .foregroundStyle(.secondary)
                 }

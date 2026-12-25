@@ -98,7 +98,8 @@ struct ProjectsEditor: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                assignedApps(id)
+                assigned(id, \.titles, "Assigned pages and windows, used before any keyword") { $0 }
+                assigned(id, \.apps, "Assigned apps, used when no keyword matches", name: AppIcons.name)
             }
             .id(id)
         } else {
@@ -107,24 +108,27 @@ struct ProjectsEditor: View {
     }
 
     @ViewBuilder
-    private func assignedApps(_ id: Project.ID) -> some View {
-        let apps = binding(id, \.apps, default: [])
-        if !apps.wrappedValue.isEmpty {
-            Text("Assigned apps, used when no keyword matches")
+    private func assigned(
+        _ id: Project.ID, _ path: WritableKeyPath<Project, [String]>, _ title: String,
+        name: @escaping (String) -> String
+    ) -> some View {
+        let values = binding(id, path, default: [])
+        if !values.wrappedValue.isEmpty {
+            Text(title)
             ScrollView {
-                ForEach(apps.wrappedValue, id: \.self) { bundleID in
+                ForEach(values.wrappedValue, id: \.self) { value in
                     HStack {
-                        Text(AppIcons.name(for: bundleID)).lineLimit(1)
+                        Text(name(value)).lineLimit(1).truncationMode(.middle).help(name(value))
                         Spacer()
-                        Button { apps.wrappedValue.removeAll { $0 == bundleID } } label: {
+                        Button { values.wrappedValue.removeAll { $0 == value } } label: {
                             Image(systemName: "xmark.circle")
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(AppIcons.name(for: bundleID))")
+                        .accessibilityLabel("Remove \(name(value))")
                     }
                 }
             }
-            .frame(height: 80)
+            .frame(height: 64)
         }
     }
 

@@ -254,6 +254,56 @@ func keywordMatching(keyword: String, title: String, expected: Bool) {
     #expect(project(for: "Zen", app: "Mail", [research, teaching]) == nil)
 }
 
+@Test(arguments: [
+    ("(3) Home / X", "Home / X", "X"),
+    ("(99+) Intro to GIS - YouTube - Brave (Private)", "Intro to GIS - YouTube", "YouTube"),
+    ("Kuliah | SSO - Google Chrome - Work profile", "Kuliah | SSO", "SSO"),
+    ("Berita — Zen Browser", "Berita", nil),
+    ("(draft) plan.docx", "(draft) plan.docx", nil),
+    ("(2024) - review", "- review", nil),
+    ("(3)", "(3)", nil),
+    ("Brave", "Brave", nil),
+    ("Page 1 - 2", "Page 1 - 2", nil),
+    ("a\nb", "a b", nil),
+    ("", "", nil),
+])
+func pageTitles(title: String, page: String, site: String?) {
+    #expect(PageTitle.normalize(title) == page)
+    #expect(PageTitle.normalize(page) == page)
+    #expect(PageTitle.site(title) == site)
+}
+
+@Test func assignedPagesWinOverKeywordsAndApps() throws {
+    var projects = [
+        Project(name: "Social", keywords: ["X"], apps: ["test.Zen"]), Project(name: "Research"), Project(name: "Old"),
+    ]
+    projects = projects.assigning(.titles(["(3) GIS thread / X", "Peta - Brave"]), to: projects[1].id)
+    #expect(projects[1].titles == ["GIS thread / X", "Peta"])
+    #expect(project(for: "(12) gis thread / X", app: "Zen", projects) == "Research")
+    #expect(project(for: "Peta", app: "Brave", projects) == "Research")
+    #expect(project(for: "Home / X", app: "Zen", projects) == "Social")
+    #expect(projects.owner(ofTitle: "(1) Peta")?.name == "Research")
+
+    // Also over the project of imported time, but not over a manual entry.
+    let classifier = ProjectClassifier(projects: projects)
+    var usage = Usage(bundleID: "b", appName: "Zen", title: "Peta", seconds: 1, importedProject: projects[2].id)
+    #expect(classifier.position(of: usage) == 1)
+    usage.entry = "Rapat"
+    #expect(classifier.position(of: usage) == 2)
+
+    let store = try ActivityStore(path: ":memory:")
+    try store.saveProjects(projects)
+    #expect(try store.projects() == projects)
+    let synced = try JSONDecoder().decode([Project].self, from: JSONEncoder().encode(projects))
+    #expect(synced == projects)
+
+    projects = projects.assigning(.titles(["peta"]), to: projects[2].id)
+    #expect(projects.map(\.titles) == [[], ["GIS thread / X"], ["peta"]])
+    projects = projects.assigning(.keyword("x"), to: projects[1].id).assigning(.titles(["Peta"]), to: nil)
+    #expect(projects.map(\.keywords) == [[], ["x"], []])
+    #expect(projects[2].titles.isEmpty)
+}
+
 @Test func assigningMovesAnApp() throws {
     let first = Project(name: "First", apps: ["a", "b"])
     let second = Project(name: "Second", keywords: ["x"])
