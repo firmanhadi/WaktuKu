@@ -304,6 +304,33 @@ func pageTitles(title: String, page: String, site: String?) {
     #expect(projects[2].titles.isEmpty)
 }
 
+@Test func keywordsForOneAppAreTriedFirst() throws {
+    var projects = [
+        Project(name: "Research", keywords: ["GIS"]), Project(name: "Teaching"), Project(name: "Other", apps: ["test.Dia"]),
+    ]
+    projects = projects.assigning(.keyword("gis", app: "test.Dia"), to: projects[1].id)
+    #expect(project(for: "Kuliah GIS", app: "Dia", projects) == "Teaching")
+    #expect(project(for: "Kuliah GIS", app: "Zen", projects) == "Research")
+    #expect(project(for: "News", app: "Dia", projects) == "Other")
+    #expect(projects[0].keywords == ["GIS"])
+    // The name of the app itself does not count.
+    let named = projects.assigning(.keyword("Dia", app: "test.Dia"), to: projects[1].id)
+    #expect(project(for: "News", app: "Dia", named) == "Other")
+    // One page is still more specific.
+    let page = projects.assigning(.titles(["Peta GIS"]), to: projects[0].id)
+    #expect(project(for: "Peta GIS", app: "Dia", page) == "Research")
+
+    let store = try ActivityStore(path: ":memory:")
+    try store.saveProjects(projects)
+    #expect(try store.projects() == projects)
+    #expect(try JSONDecoder().decode([Project].self, from: JSONEncoder().encode(projects)) == projects)
+
+    let moved = projects.assigning(.keyword("GIS", app: "test.Dia"), to: projects[2].id)
+    #expect(moved.map(\.appKeywords) == [[], [], [AppKeyword(bundleID: "test.Dia", keyword: "GIS")]])
+    let removed = moved.assigning(.keyword("GIS", app: "test.Dia"), to: nil)
+    #expect(removed.map(\.appKeywords) == [[], [], []])
+}
+
 @Test func assigningMovesAnApp() throws {
     let first = Project(name: "First", apps: ["a", "b"])
     let second = Project(name: "Second", keywords: ["x"])

@@ -37,7 +37,7 @@ struct ProjectsEditor: View {
             }
         }
         .padding()
-        .frame(width: 680, height: 580)
+        .frame(width: 680, height: 640)
     }
 
     private var sidebar: some View {
@@ -98,6 +98,9 @@ struct ProjectsEditor: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                assigned(id, \.appKeywords, "Keywords for one app, used before the others") {
+                    "\($0.keyword) – only in \(AppIcons.name(for: $0.bundleID))"
+                }
                 assigned(id, \.titles, "Assigned pages and windows, used before any keyword") { $0 }
                 assigned(id, \.apps, "Assigned apps, used when no keyword matches", name: AppIcons.name)
             }
@@ -108,9 +111,9 @@ struct ProjectsEditor: View {
     }
 
     @ViewBuilder
-    private func assigned(
-        _ id: Project.ID, _ path: WritableKeyPath<Project, [String]>, _ title: String,
-        name: @escaping (String) -> String
+    private func assigned<Value: Hashable>(
+        _ id: Project.ID, _ path: WritableKeyPath<Project, [Value]>, _ title: String,
+        name: @escaping (Value) -> String
     ) -> some View {
         let values = binding(id, path, default: [])
         if !values.wrappedValue.isEmpty {
@@ -128,7 +131,7 @@ struct ProjectsEditor: View {
                     }
                 }
             }
-            .frame(height: 64)
+            .frame(height: 48)
         }
     }
 

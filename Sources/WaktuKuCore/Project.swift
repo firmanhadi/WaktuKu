@@ -1,9 +1,21 @@
 import Foundation
 
+/// A keyword that only counts in one app.
+public struct AppKeyword: Hashable, Codable, Sendable {
+    public var bundleID: String
+    public var keyword: String
+
+    public init(bundleID: String, keyword: String) {
+        self.bundleID = bundleID
+        self.keyword = keyword
+    }
+}
+
 public struct Project: Identifiable, Equatable, Codable, Sendable {
     public var id: UUID
     public var name: String
     public var keywords: [String]
+    public var appKeywords: [AppKeyword]
     /// Bundle IDs of the apps assigned to this project.
     public var apps: [String]
     /// Pages and other windows assigned to this project, without the parts that `PageTitle` removes.
@@ -15,18 +27,19 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
 
     public init(
         id: UUID = UUID(), name: String, keywords: [String] = [], apps: [String] = [], titles: [String] = [],
-        parentID: UUID? = nil, productivity: Double = 0
+        appKeywords: [AppKeyword] = [], parentID: UUID? = nil, productivity: Double = 0
     ) {
         self.id = id
         self.name = name
         self.keywords = keywords
         self.apps = apps
         self.titles = titles
+        self.appKeywords = appKeywords
         self.parentID = parentID
         self.productivity = productivity
     }
 
-    /// Lists synced by older versions have no parents, ratings and titles.
+    /// Lists synced by older versions lack the newer fields.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
@@ -35,6 +48,7 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
             keywords: try values.decode([String].self, forKey: .keywords),
             apps: try values.decode([String].self, forKey: .apps),
             titles: try values.decodeIfPresent([String].self, forKey: .titles) ?? [],
+            appKeywords: try values.decodeIfPresent([AppKeyword].self, forKey: .appKeywords) ?? [],
             parentID: try values.decodeIfPresent(UUID.self, forKey: .parentID),
             productivity: try values.decodeIfPresent(Double.self, forKey: .productivity) ?? 0
         )
@@ -46,6 +60,9 @@ public struct Project: Identifiable, Equatable, Codable, Sendable {
         project.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         project.keywords = keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         project.titles = titles.map(PageTitle.normalize).filter { !$0.isEmpty }
+        project.appKeywords = appKeywords
+            .map { AppKeyword(bundleID: $0.bundleID, keyword: $0.keyword.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .filter { !$0.keyword.isEmpty }
         return project
     }
 }
@@ -55,8 +72,8 @@ public enum Assignment: Equatable, Sendable {
     case app(_ bundleID: String)
     /// Only the pages or windows with these titles, in any app.
     case titles([String])
-    /// Everything with this word or name.
-    case keyword(String)
+    /// Everything with this word or name, in one app or in all.
+    case keyword(String, app: String? = nil)
 }
 
 extension [Project] {
@@ -66,9 +83,14 @@ extension [Project] {
         case .app(let bundleID):
             return assigning(app: bundleID, to: id)
         case .titles(let titles):
-            return moving(titles.map(PageTitle.normalize).filter { !$0.isEmpty }, in: \.titles, to: id)
-        case .keyword(let keyword):
-            return moving([keyword], in: \.keywords, to: id)
+            let titles = titles.map(PageTitle.normalize).filter { !$0.isEmpty }
+            return moving(titles, in: \.titles, to: id, key: ProjectClassifier.fold)
+        case .keyword(let keyword, nil):
+            return moving([keyword], in: \.keywords, to: id, key: ProjectClassifier.fold)
+        case .keyword(let keyword, let bundleID?):
+            return moving([AppKeyword(bundleID: bundleID, keyword: keyword)], in: \.appKeywords, to: id) {
+                AppKeyword(bundleID: $0.bundleID, keyword: ProjectClassifier.fold($0.keyword))
+            }
         }
     }
 
@@ -78,14 +100,15 @@ extension [Project] {
         return first { $0.titles.contains { ProjectClassifier.fold($0) == key } }
     }
 
-    private func moving(
-        _ values: [String], in path: WritableKeyPath<Project, [String]>, to id: Project.ID?
+    /// Values with the same key count as the same.
+    private func moving<Value, Key: Hashable>(
+        _ values: [Value], in path: WritableKeyPath<Project, [Value]>, to id: Project.ID?, key: (Value) -> Key
     ) -> [Project] {
-        var keys: Set<String> = []
-        let values = values.filter { keys.insert(ProjectClassifier.fold($0)).inserted }
+        var keys: Set<Key> = []
+        let values = values.filter { keys.insert(key($0)).inserted }
         return map { project in
             var project = project
-            project[keyPath: path].removeAll { keys.contains(ProjectClassifier.fold($0)) }
+            project[keyPath: path].removeAll { keys.contains(key($0)) }
             if project.id == id { project[keyPath: path] += values }
             return project
         }
@@ -223,7 +246,7 @@ public struct ProjectNode: Identifiable, Equatable, Sendable {
 }
 
 /// Finds the project for an app and window title. The first project in the list with a matching keyword wins, unless
-/// a project inside it matches too.
+/// a project inside it matches too. Keywords for one app are tried before the others.
 /// Without a matching keyword, it is the project the app is assigned to. Imported time keeps the project it came
 /// with, as long as that project exists.
 ///
@@ -241,6 +264,8 @@ public final class ProjectClassifier {
 
     private let projects: [Project]
     private let keywords: [[String]]
+    /// By bundle ID and the project's place in the list.
+    private let appKeywords: [String: [Int: [String]]]
     private let appOwners: [String: Int]
     private let titleOwners: [String: Int]
     private let positions: [Project.ID: Int]
@@ -251,6 +276,11 @@ public final class ProjectClassifier {
     public init(projects: [Project]) {
         self.projects = projects
         keywords = projects.map { $0.cleaned.keywords.map(Self.fold) }
+        appKeywords = projects.enumerated().reduce(into: [:]) { result, item in
+            for limited in item.element.cleaned.appKeywords {
+                result[limited.bundleID, default: [:]][item.offset, default: []].append(Self.fold(limited.keyword))
+            }
+        }
         positions = Dictionary(
             projects.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }
         )
@@ -309,16 +339,26 @@ public final class ProjectClassifier {
             cache.updateValue(owner, forKey: key)
             return owner
         }
-        let text = Self.fold(key.appName + "\n" + key.title)
-        func matches(_ index: Int) -> Bool { keywords[index].contains { Self.matches($0, in: text) } }
+        let title = Self.fold(key.title)
+        let limited = appKeywords[key.bundleID].flatMap { keywords in
+            innermost { keywords[$0]?.contains { Self.matches($0, in: title) } ?? false }
+        }
+        let text = Self.fold(key.appName) + "\n" + title
+        let index = limited
+            ?? innermost { keywords[$0].contains { Self.matches($0, in: text) } }
+            ?? appOwners[key.bundleID]
+        cache.updateValue(index, forKey: key)
+        return index
+    }
+
+    /// The first project that matches, or one inside it that matches too.
+    private func innermost(_ matches: (Int) -> Bool) -> Int? {
         var index = projects.indices.first(where: matches)
         // The list has no circles, but stop anyway if a caller passes one.
         for _ in projects.indices {
             guard let inside = index.flatMap({ children[projects[$0].id]?.first(where: matches) }) else { break }
             index = inside
         }
-        index = index ?? appOwners[key.bundleID]
-        cache.updateValue(index, forKey: key)
         return index
     }
 

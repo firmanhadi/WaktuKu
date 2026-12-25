@@ -103,7 +103,9 @@ public final class ActivityStore {
         // Added in version 7. The name of the manual time entry that covers imported time.
         try addColumn("entry", "TEXT NOT NULL DEFAULT ''", to: "segment")
         try addColumn("titles", "TEXT NOT NULL DEFAULT ''", to: "project")
-        try execute("PRAGMA user_version = 8")
+        // One per line, with a tab between the bundle ID and the keyword.
+        try addColumn("app_keywords", "TEXT NOT NULL DEFAULT ''", to: "project")
+        try execute("PRAGMA user_version = 9")
     }
 
     private func addColumn(_ column: String, _ definition: String, to table: String) throws {
@@ -161,14 +163,15 @@ public final class ActivityStore {
         for (position, project) in projects.map(\.cleaned).inTreeOrder().enumerated() {
             try run(
                 """
-                INSERT INTO project (id, position, name, keywords, apps, parent, productivity, titles)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO project (id, position, name, keywords, apps, parent, productivity, titles, app_keywords)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     .text(project.id.uuidString), .int(Int64(position)), .text(project.name),
                     .text(project.keywords.joined(separator: "\n")), .text(project.apps.joined(separator: "\n")),
                     .text(project.parentID?.uuidString ?? ""), .double(project.productivity),
                     .text(project.titles.joined(separator: "\n")),
+                    .text(project.appKeywords.map { "\($0.bundleID)\t\($0.keyword)" }.joined(separator: "\n")),
                 ]
             )
         }
@@ -245,13 +248,19 @@ public final class ActivityStore {
     }
 
     public func projects() throws -> [Project] {
-        try query("SELECT id, name, keywords, apps, parent, productivity, titles FROM project ORDER BY position", []) {
+        try query(
+            "SELECT id, name, keywords, apps, parent, productivity, titles, app_keywords FROM project ORDER BY position", []
+        ) {
             Project(
                 id: UUID(uuidString: Self.text($0, 0)) ?? UUID(),
                 name: Self.text($0, 1),
                 keywords: Self.text($0, 2).split(separator: "\n").map(String.init),
                 apps: Self.text($0, 3).split(separator: "\n").map(String.init),
                 titles: Self.text($0, 6).split(separator: "\n").map(String.init),
+                appKeywords: Self.text($0, 7).split(separator: "\n").compactMap { line in
+                    let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+                    return parts.count == 2 ? AppKeyword(bundleID: parts[0], keyword: parts[1]) : nil
+                },
                 parentID: UUID(uuidString: Self.text($0, 4)), productivity: sqlite3_column_double($0, 5)
             )
         }

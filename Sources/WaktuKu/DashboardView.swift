@@ -17,6 +17,7 @@ struct DashboardView: View {
     /// Titles without counters and browser names, as they are assigned.
     @ViewState private var selectedTitles: Set<String> = []
     @ViewState private var pageProjects = PageProjects()
+    @ViewState private var pageToRemember: PageToRemember?
     @ViewState private var errorMessage: String?
 
     private enum Grouping: String, CaseIterable {
@@ -59,6 +60,7 @@ struct DashboardView: View {
         .sheet(isPresented: $isEditingProjects) {
             ProjectsEditor(projects: tracker.projects)
         }
+        .sheet(item: $pageToRemember) { KeywordSheet(page: $0) }
         .alert("New Project", isPresented: $isNamingProject) {
             TextField("Name", text: $newProjectName)
             Button("Create") {
@@ -71,10 +73,14 @@ struct DashboardView: View {
             case .app(let bundleID): Text("\(AppIcons.name(for: bundleID)) will be assigned to it.")
             case .titles(let titles) where titles.count > 1: Text("\(titles.count) pages will be assigned to it.")
             case .titles(let titles): Text("“\(titles.first ?? "")” will be assigned to it.")
-            case .keyword(let keyword): Text("Everything with “\(keyword)” will be assigned to it.")
+            case .keyword(let keyword, _): Text("Everything with “\(keyword)” will be assigned to it.")
             case nil: EmptyView()
             }
         }
+    }
+
+    private var actions: AssignActions {
+        AssignActions(assign: assign, newProject: nameNewProject, remember: { pageToRemember = $0 })
     }
 
     private func assign(_ assignment: Assignment, to project: Project.ID?) {
@@ -131,7 +137,7 @@ struct DashboardView: View {
                 List(report.apps) { app in
                     AppRow(
                         app: app, interval: report.interval, revision: tracker.revision, pageProjects: pageProjects,
-                        selectedTitles: $selectedTitles, assign: assign, newProject: nameNewProject
+                        selectedTitles: $selectedTitles, actions: actions
                     )
                 }
                 .listStyle(.inset)
@@ -144,7 +150,7 @@ struct DashboardView: View {
                 description: Text("Assign apps or pages to a project, or add keywords. This also sorts time already recorded.")
             )
         case .projects:
-            List(projectTree) { ProjectRow(node: $0, assign: assign, newProject: nameNewProject) }
+            List(projectTree) { ProjectRow(node: $0, actions: actions) }
                 .listStyle(.inset)
         }
     }
@@ -244,6 +250,12 @@ struct DashboardView: View {
     }
 }
 
+private struct AssignActions {
+    let assign: (Assignment, Project.ID?) -> Void
+    let newProject: (Assignment) -> Void
+    let remember: (PageToRemember) -> Void
+}
+
 /// Which project the time of each page went to.
 private struct PageProjects {
     private struct Page: Hashable {
@@ -333,8 +345,7 @@ private struct AppRow: View {
     let revision: Int
     let pageProjects: PageProjects
     @Binding var selectedTitles: Set<String>
-    let assign: (Assignment, Project.ID?) -> Void
-    let newProject: (Assignment) -> Void
+    let actions: AssignActions
     @ViewState private var isExpanded = false
 
     private var project: Project? {
@@ -365,12 +376,12 @@ private struct AppRow: View {
 
     @ViewBuilder
     private var appChoices: some View {
-        ProjectChoices(current: project?.id) { assign(.app(app.bundleID), $0) }
+        ProjectChoices(current: project?.id) { actions.assign(.app(app.bundleID), $0) }
         if project != nil {
-            Button("Remove from Project") { assign(.app(app.bundleID), nil) }
+            Button("Remove from Project") { actions.assign(.app(app.bundleID), nil) }
         }
         Divider()
-        Button("New Project…") { newProject(.app(app.bundleID)) }
+        Button("New Project…") { actions.newProject(.app(app.bundleID)) }
     }
 
     @ViewBuilder
@@ -403,8 +414,8 @@ private struct AppRow: View {
                     Text(dragged.count > 1 ? "\(dragged.count) pages" : title).lineLimit(1).padding(6)
                 }
                 PageMenu(
-                    title: title, project: pageProjects.project(bundleID: app.bundleID, title: item.title),
-                    assign: assign, newProject: newProject
+                    page: PageToRemember(title: title, bundleID: app.bundleID, appName: app.appName),
+                    project: pageProjects.project(bundleID: app.bundleID, title: item.title), actions: actions
                 )
             }
             .foregroundStyle(.secondary)
@@ -412,32 +423,34 @@ private struct AppRow: View {
     }
 }
 
-/// Assigns one page or window, or everything from the same website.
+/// Assigns one page or window, or similar ones.
 private struct PageMenu: View {
     @EnvironmentObject private var tracker: Tracker
-    let title: String
+    let page: PageToRemember
     /// Where its time is now, for whatever reason.
     let project: Project?
-    let assign: (Assignment, Project.ID?) -> Void
-    let newProject: (Assignment) -> Void
+    let actions: AssignActions
+
+    private var title: String { page.title }
 
     var body: some View {
         Menu(project?.name ?? "Assign") {
             let owner = tracker.projects.owner(ofTitle: title)
             Section("Only this page") {
-                ProjectChoices(current: owner?.id) { assign(.titles([title]), $0) }
+                ProjectChoices(current: owner?.id) { actions.assign(.titles([title]), $0) }
                 if owner != nil {
-                    Button("Remove from Project") { assign(.titles([title]), nil) }
+                    Button("Remove from Project") { actions.assign(.titles([title]), nil) }
                 }
-                Button("New Project…") { newProject(.titles([title])) }
+                Button("New Project…") { actions.newProject(.titles([title])) }
             }
-            if let site = PageTitle.site(title) {
-                let siteOwner = tracker.projects.first { $0.keywords.contains(site) }
-                Section("All pages from the same site") {
+            Section("Similar pages") {
+                Button("Remember by Keyword…") { actions.remember(page) }
+                if let site = PageTitle.site(title) {
+                    let siteOwner = tracker.projects.first { $0.keywords.contains(site) }
                     Menu("Everything with “\(site)”") {
-                        ProjectChoices(current: siteOwner?.id) { assign(.keyword(site), $0) }
+                        ProjectChoices(current: siteOwner?.id) { actions.assign(.keyword(site), $0) }
                         Divider()
-                        Button("New Project…") { newProject(.keyword(site)) }
+                        Button("New Project…") { actions.newProject(.keyword(site)) }
                     }
                 }
             }
@@ -450,14 +463,13 @@ private struct PageMenu: View {
 
 private struct ProjectRow: View {
     let node: ProjectNode
-    let assign: (Assignment, Project.ID?) -> Void
-    let newProject: (Assignment) -> Void
+    let actions: AssignActions
     @ViewState private var isExpanded = false
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
             if isExpanded {
-                ForEach(node.children) { ProjectRow(node: $0, assign: assign, newProject: newProject) }
+                ForEach(node.children) { ProjectRow(node: $0, actions: actions) }
                 ForEach(node.usages.prefix(50)) { usage in
                     HStack {
                         Text(usage.name ?? "(no title)")
@@ -470,8 +482,11 @@ private struct ProjectRow: View {
                         // Time covered by a manual entry stays in the project of that entry.
                         if usage.entry.isEmpty, !usage.title.isEmpty {
                             PageMenu(
-                                title: PageTitle.normalize(usage.title), project: node.project,
-                                assign: assign, newProject: newProject
+                                page: PageToRemember(
+                                    title: PageTitle.normalize(usage.title), bundleID: usage.bundleID,
+                                    appName: usage.appName
+                                ),
+                                project: node.project, actions: actions
                             )
                         }
                     }

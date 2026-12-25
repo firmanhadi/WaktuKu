@@ -47,7 +47,8 @@ To put an app in a project, drag it from the **Apps** list onto the project, or 
 In an app you use for several projects, such as a browser, assign its pages: open the app in the **Apps** list, then drag a page to a project or click **Assign** in its row. Use the checkboxes to assign several at once.
 
 - **Only this page** covers this title in every app. It wins over keywords, the app's project and the project of imported time, but not over a manual entry.
-- **All pages from the same site** adds the name at the end of the title, such as "YouTube", as a keyword.
+- **Remember by Keyword…** sorts similar pages too, also in the future: keep only the words they have in common, and choose the project. The keyword can count in this app only, or in all apps.
+- **Everything with “…”** adds the name at the end of the title, such as "YouTube", as a keyword.
 - Counters such as "(3)" at the start and the browser's name at the end are ignored. If the rest of the title changes, WaktuKu sees another page. Use a keyword for that.
 
 You can also add keywords yourself: click **Edit Projects…** and enter keywords, one per line, that appear in the app name or window title.
@@ -55,7 +56,7 @@ You can also add keywords yourself: click **Edit Projects…** and enter keyword
 - Upper and lower case and accents don't matter.
 - A keyword matches words that start with it: `paper` finds "Papers" and "paper2", but not "newspaper".
 - Keywords of up to 3 characters must match a whole word: `TA` does not find "table".
-- Assigned pages win over keywords, and keywords win over the app's project.
+- Assigned pages win over keywords, keywords for one app win over other keywords, and those win over the app's project.
 - When keywords from several projects match, the project highest in the list gets the time. If a project inside it matches too, that one gets it.
 
 In the same window you can put a project inside another one. Its time then also counts for the project around it. Its **Productivity**, from 0% (very unproductive) through 50% (neutral) to 100% (very productive), is used for the productivity score. It does not carry over to the projects inside it.
