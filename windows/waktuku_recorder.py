@@ -1,12 +1,15 @@
-"""Records the active app and window title on Windows, and syncs them to a WaktuKu data repository.
+"""WaktuKu for Windows: records the active app and window title, and shows where your time went.
 
 Usage:
-    python waktuku_recorder.py setup owner/WaktuKu-data
-    python waktuku_recorder.py run            tray icon, records until you quit
-    python waktuku_recorder.py sync
+    python waktuku_recorder.py                starts it and opens the dashboard
+    python waktuku_recorder.py run            starts it without opening the dashboard
     python waktuku_recorder.py startup on|off
 
-The reports are in WaktuKu on the Mac. See README.md in this folder.
+To combine this computer with WaktuKu on a Mac (optional):
+    python waktuku_recorder.py setup owner/WaktuKu-data
+    python waktuku_recorder.py sync
+
+See README.md in this folder.
 """
 
 import base64
@@ -26,6 +29,7 @@ import threading
 import time
 import unicodedata
 import uuid
+import webbrowser
 import zlib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,6 +38,8 @@ from typing import NamedTuple, Optional
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from dashboard import Dashboard
+
 POLL_SECONDS = 5
 IDLE_SECONDS = 5 * 60
 SYNC_SECONDS = 30 * 60
@@ -41,6 +47,7 @@ RETRY_SECONDS = 5 * 60
 DAY = 86400
 # Longer silences between two samples (sleep, a hung computer) are not counted.
 MAX_GAP = 20
+URL_FILE = "dashboard-url"
 HEADER_FILE = "waktuku.json"
 
 log = logging.getLogger("waktuku")
@@ -112,6 +119,25 @@ class Store:
             "UPDATE segment SET ended_at = ? WHERE started_at < ? AND ended_at > ? AND ended_at <= ?",
             (start, start, start, end),
         )
+
+    def first_start(self) -> Optional[float]:
+        return self.db.execute("SELECT MIN(started_at) FROM segment").fetchone()[0]
+
+    def rows(self, start: float, end: float):
+        """Everything that overlaps the given time, oldest first. No segment is longer than a day."""
+        return self.db.execute(
+            """
+            SELECT started_at, ended_at, app_id, app_name, title FROM segment
+            WHERE started_at > ? AND started_at < ? AND ended_at > ? AND ended_at > started_at ORDER BY started_at
+            """,
+            (start - DAY - MAX_GAP, end, start),
+        )
+
+    def projects(self) -> list:
+        return json.loads(self.get("projects") or "[]")
+
+    def save_projects(self, projects: list):
+        self.set("projects", json.dumps(projects))
 
     def days(self, first: int) -> set:
         rows = self.db.execute(
@@ -325,9 +351,7 @@ class Sync:
         except RecorderError:
             raise RecorderError("That passphrase does not match the data in this repository.") from None
         self.store.db.execute("DELETE FROM setting WHERE key = 'exported_through'")
-        # On Windows, only this user and administrators can read this folder.
-        with open(os.open(self.folder / "sync.key", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file:
-            file.write(key)
+        write_private(self.folder / "sync.key", key)
 
     def sync(self, now: Optional[float] = None):
         now = time.time() if now is None else now
@@ -498,9 +522,10 @@ class App:
         self.stopping = threading.Event()
         self.sync_now = threading.Event()
         self.paused = False
-        self.status = "Not synced yet" if Sync.is_set_up(folder) else "Sync is not set up"
+        self.status = "Not synced yet"
         self.on_status = lambda: None
         self.icon = None
+        self.dashboard = None
 
     def sample(self, recorder: Recorder, now: float):
         if self.paused:
@@ -544,22 +569,32 @@ class App:
         self.status = status
         self.on_status()
 
-    def run(self):
-        import pystray
-        from PIL import Image, ImageDraw
+    def open_dashboard(self):
+        webbrowser.open(self.dashboard.url)
 
-        image = Image.new("RGBA", (64, 64))
-        draw = ImageDraw.Draw(image)
-        draw.ellipse((4, 4, 60, 60), fill="#257de0")
-        draw.line((32, 16, 32, 32, 44, 40), fill="white", width=6)
+    def run(self, opens_dashboard: bool = False):
+        import pystray
 
         def toggle_pause():
             self.paused = not self.paused
 
-        self.icon = pystray.Icon("WaktuKu", image, "WaktuKu", pystray.Menu(
-            pystray.MenuItem(lambda _: self.status, None, enabled=False),
+        def toggle_startup():
+            set_startup(not starts_with_windows())
+
+        def is_synced(_):
+            return Sync.is_set_up(self.folder)
+
+        Store(self.folder / "recorder.db").close()  # Creates it, before several threads need it.
+        self.dashboard = Dashboard(lambda: Store(self.folder / "recorder.db"), lambda: self.paused)
+        # For a second start, which opens this dashboard.
+        write_private(self.folder / URL_FILE, self.dashboard.url.encode())
+        self.icon = pystray.Icon("WaktuKu", icon_image(), "WaktuKu", pystray.Menu(
+            # Also what a double click on the icon does.
+            pystray.MenuItem("Open Dashboard", self.open_dashboard, default=True),
             pystray.MenuItem("Pause", toggle_pause, checked=lambda _: self.paused),
-            pystray.MenuItem("Sync Now", self.sync_now.set, enabled=lambda _: Sync.is_set_up(self.folder)),
+            pystray.MenuItem("Start with Windows", toggle_startup, checked=lambda _: starts_with_windows()),
+            pystray.MenuItem(lambda _: self.status, None, enabled=False, visible=is_synced),
+            pystray.MenuItem("Sync Now", self.sync_now.set, visible=is_synced),
             pystray.MenuItem("Quit", self.quit),
         ))
         self.on_status = self.icon.update_menu
@@ -570,17 +605,36 @@ class App:
             icon.visible = True
             # A sync that is still running when the program ends is repeated at the next start.
             threading.Thread(target=self.keep_synced, daemon=True).start()
+            if opens_dashboard:
+                self.open_dashboard()
 
         try:
             self.icon.run(setup=ready)
         finally:
             self.stopping.set()
+            self.dashboard.stop()
             recording.join()
 
     def quit(self):
         self.stopping.set()
         self.sync_now.set()
         self.icon.stop()
+
+
+def icon_image():
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGBA", (256, 256))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((16, 16, 240, 240), fill="#257de0")
+    draw.line((128, 64, 128, 128, 176, 160), fill="white", width=24, joint="curve")
+    return image
+
+
+def write_private(path: Path, data: bytes):
+    # On Windows, only this user and administrators can read the folder.
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600), "wb") as file:
+        file.write(data)
 
 
 def is_only_instance() -> bool:
@@ -594,14 +648,33 @@ def is_only_instance() -> bool:
     return ctypes.get_last_error() != already_exists
 
 
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def startup_command() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}" run'
+    # pythonw has no console window.
+    return f'"{Path(sys.executable).with_name("pythonw.exe")}" "{Path(__file__).resolve()}" run'
+
+
+def starts_with_windows() -> bool:
+    """False if the program has been moved since."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            return winreg.QueryValueEx(key, "WaktuKu")[0] == startup_command()
+    except FileNotFoundError:
+        return False
+
+
 def set_startup(enabled: bool):
     import winreg
 
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
         if enabled:
-            # pythonw has no console window.
-            python = Path(sys.executable).with_name("pythonw.exe")
-            winreg.SetValueEx(key, "WaktuKu", 0, winreg.REG_SZ, f'"{python}" "{Path(__file__).resolve()}" run')
+            winreg.SetValueEx(key, "WaktuKu", 0, winreg.REG_SZ, startup_command())
         else:
             try:
                 winreg.DeleteValue(key, "WaktuKu")
@@ -630,10 +703,11 @@ def main(arguments: list) -> int:
             case ["startup", ("on" | "off") as choice]:
                 set_startup(choice == "on")
                 print("WaktuKu starts with Windows." if choice == "on" else "WaktuKu no longer starts with Windows.")
-            case ["run"]:
-                if not is_only_instance():
-                    raise RecorderError("WaktuKu is already running. Look for its icon near the clock.")
-                App(folder, WindowsSampler()).run()
+            case [] | ["run"]:
+                if is_only_instance():
+                    App(folder, WindowsSampler()).run(opens_dashboard=not arguments)
+                elif not arguments and (folder / URL_FILE).exists():
+                    webbrowser.open((folder / URL_FILE).read_text())
             case _:
                 print(__doc__)
                 return 2
