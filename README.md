@@ -90,6 +90,10 @@ The names of your Macs are synced too, for the device filter.
 
 **Deleting:** erasing the history on one Mac does not erase the copy on GitHub. To remove it completely, delete the GitHub repository.
 
+## Windows
+
+[`windows/`](windows/README.md) has a small recorder for Windows computers. It syncs to the same data repository, and its time appears in WaktuKu on the Mac.
+
 ## Import from Timing
 
 If [Timing](https://timingapp.com) is installed, the WaktuKu menu offers **Import from Timing…**. It reads Timing's local database and never changes it.
@@ -132,3 +136,4 @@ Everything is in `~/Library/Application Support/WaktuKu/waktuku.db`, a SQLite fi
 |---|---|
 | `Sources/WaktuKuCore` | Storage, recording rules and reports; covered by tests |
 | `Sources/WaktuKu` | macOS sampling, menu and dashboard |
+| `windows` | Recorder for Windows, in Python |

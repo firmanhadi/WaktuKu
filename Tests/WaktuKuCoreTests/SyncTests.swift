@@ -375,6 +375,21 @@ private func makeTimingDatabase(in folder: URL, entries: String? = nil) throws -
     #expect(try one.totals() == ["editor": 5, "zen": 800, "qgis": 70, "/bin/tool": 10])
 }
 
+/// The same sample is in windows/test_recorder.py, which wrote it.
+@Test func readsFilesFromTheWindowsRecorder() throws {
+    let sample = """
+        AtkNQxwX8rVERFwi9nEvw3TemgtTD7FE5yYLnxQ19WjCLOl8clusPjmpO1eJZxbFH134WX80RgwLT2xj2OlwXgtKlF2HpBDvJeH9\
+        DvIqwFWZAxFUJMah7U4xqJ1DocjLcnUgJEcg/kzJA/v1
+        """
+    let key = try SyncKey(passphrase: "kopi susu é", salt: Data("0123456789abcdef".utf8), iterations: 1000)
+    let json = try key.open(try #require(Data(base64Encoded: sample)), path: "devices/PC/2027-01-15") as NSData
+    let segments = try JSONDecoder().decode([SyncSegment].self, from: json.decompressed(using: .zlib) as Data)
+    #expect(segments == [SyncSegment(
+        start: 1_800_000_000.25, end: 1_800_000_060.5, bundleID: "chrome.exe", appName: "Google Chrome",
+        title: "Ujian — é", kind: 0
+    )])
+}
+
 @Test func missingTimingDatabaseIsAnError() throws {
     let store = try ActivityStore(path: ":memory:")
     #expect(throws: StoreError.self) {
