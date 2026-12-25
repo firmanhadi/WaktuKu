@@ -19,7 +19,7 @@ Set up GitHub sync in WaktuKu on the Mac first. Then, on Windows 10 or 11:
 3. Connect it to your data, with the passphrase you use on the Mac:
 
    ```powershell
-   py waktuku_recorder.py setup firmanhadi/WaktuKu-data
+   py waktuku_recorder.py setup yourname/WaktuKu-data
    ```
 
 4. Start it, now and each time you sign in to Windows:

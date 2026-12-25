@@ -3,11 +3,13 @@ import WaktuKuCore
 
 @main
 struct WaktuKuApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var tracker: Tracker
     @StateObject private var sync: SyncController
 
     init() {
         let tracker = Tracker()
+        AppDelegate.tracker = tracker
         _tracker = StateObject(wrappedValue: tracker)
         _sync = StateObject(wrappedValue: SyncController(onChange: { [weak tracker] in tracker?.reload() }))
     }

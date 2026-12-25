@@ -1,5 +1,8 @@
 #!/bin/bash
-# Builds WaktuKu.app. Usage: scripts/build.sh [--install]
+# Builds WaktuKu.app. Usage: scripts/build.sh [--install | --dmg]
+#
+# --install puts it in ~/Applications and opens it.
+# --dmg makes dist/WaktuKu-<version>.dmg for other people, for Apple and Intel chips.
 #
 # Everything is built outside the repo, because Dropbox would sync the build
 # files and the metadata it adds to them breaks code signing.
@@ -8,13 +11,20 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 build="${WAKTUKU_BUILD_DIR:-$HOME/Library/Caches/WaktuKu-build}"
 app="$build/WaktuKu.app"
+options=(--package-path "$repo" --scratch-path "$build/release" -c release --product WaktuKu)
+if [[ "${1:-}" == "--dmg" ]]; then
+    app="$build/dmg/WaktuKu.app"
+    options=(--package-path "$repo" --scratch-path "$build/universal" -c release --product WaktuKu --arch arm64 --arch x86_64)
+fi
 
-swift build --package-path "$repo" --scratch-path "$build/release" -c release --product WaktuKu
+swift build "${options[@]}"
+binary="$(swift build "${options[@]}" --show-bin-path)/WaktuKu"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
-cp "$build/release/release/WaktuKu" "$app/Contents/MacOS/WaktuKu"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$binary" "$app/Contents/MacOS/WaktuKu"
 cp "$repo/Support/Info.plist" "$app/Contents/Info.plist"
+cp "$repo/Support/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 
 # With the same certificate every time, macOS keeps the Accessibility permission after a rebuild. A self-signed
 # certificate is not listed as valid, so don't ask for valid ones only (-v). The hash is unique; names may not be.
@@ -41,4 +51,15 @@ if [[ "${1:-}" == "--install" ]]; then
     ditto "$app" "$HOME/Applications/WaktuKu.app"
     open "$HOME/Applications/WaktuKu.app"
     echo "Installed and opened $HOME/Applications/WaktuKu.app"
+fi
+
+if [[ "${1:-}" == "--dmg" ]]; then
+    ln -sfn /Applications "$build/dmg/Applications"
+    cp "$repo/Support/How to install.txt" "$build/dmg/"
+    version="$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$app/Contents/Info.plist")"
+    mkdir -p "$repo/dist"
+    dmg="$repo/dist/WaktuKu-$version.dmg"
+    hdiutil create -quiet -ov -format UDZO -volname WaktuKu -srcfolder "$build/dmg" "$dmg"
+    hdiutil verify -quiet "$dmg"
+    echo "Built $dmg"
 fi

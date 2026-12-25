@@ -26,7 +26,7 @@ final class SyncController: ObservableObject {
     init(onChange: @escaping () -> Void) {
         self.onChange = onChange
         let defaults = UserDefaults.standard
-        repository = defaults.string(forKey: "syncRepository") ?? "firmanhadi/WaktuKu-data"
+        repository = defaults.string(forKey: "syncRepository") ?? ""
         lastSync = defaults.object(forKey: "lastSync") as? Date
         isOn = (try? SyncEngine.isSetUp(in: folder())) ?? false
         timingImport = (try? ActivityStore(path: Tracker.databaseURL().path).timingImportState()) ?? .none

@@ -13,6 +13,12 @@ A small, private time tracker for the macOS menu bar. It records which app and w
 - Restores and combines your history on several Macs through a private GitHub repository (optional)
 - Pause, idle limit, and launch at login from the menu bar
 
+## Install
+
+**[Download WaktuKu for Mac](https://github.com/firmanhadi/WaktuKu/releases/latest)** (macOS 14 or later, Apple and Intel chips)
+
+Open the `.dmg` file and follow **How to install.txt** in it. macOS blocks the first launch, because the app is not registered with Apple: allow it with **Open Anyway** in **System Settings > Privacy & Security**.
+
 ## Build
 
 Needs macOS 14 or later and the Swift command line tools (`xcode-select --install`). Xcode is not needed.
@@ -22,6 +28,8 @@ scripts/build.sh --install   # installs to ~/Applications and opens it, replacin
 ```
 
 Without `--install`, the app stays in `~/Library/Caches/WaktuKu-build`.
+
+To share the app, run `scripts/build.sh --dmg`. It makes `dist/WaktuKu-<version>.dmg`, for Macs with Apple and Intel chips. Attach it to a new [release](https://github.com/firmanhadi/WaktuKu/releases), after raising the version in `Support/Info.plist`. Sign every version with the same certificate (see [Permissions](#permissions)), or users have to allow Accessibility access again after each update.
 
 Run the tests:
 
@@ -75,7 +83,7 @@ Not detected: jobs in other apps than the one in front, jobs that run outside th
 Sync keeps an encrypted copy of your history and projects in a GitHub repository, and restores it on other Macs.
 
 1. Create an empty private repository, separate from this one, for example `yourname/WaktuKu-data`.
-2. Sign in on the Mac: `gh auth login` ([GitHub CLI](https://cli.github.com)). Without `gh`, git's own GitHub sign-in is used.
+2. On the Mac, install git (`xcode-select --install`) and sign in: `gh auth login` ([GitHub CLI](https://cli.github.com)). Without `gh`, git's own GitHub sign-in is used.
 3. In the WaktuKu menu, choose **Set Up GitHub Sync…**, enter the repository, and choose a passphrase.
 
 On another Mac, do steps 2 and 3 with the same repository and passphrase. Its history appears after the first sync.
@@ -137,3 +145,7 @@ Everything is in `~/Library/Application Support/WaktuKu/waktuku.db`, a SQLite fi
 | `Sources/WaktuKuCore` | Storage, recording rules and reports; covered by tests |
 | `Sources/WaktuKu` | macOS sampling, menu and dashboard |
 | `windows` | Recorder for Windows, in Python |
+
+## License
+
+[MIT](LICENSE)

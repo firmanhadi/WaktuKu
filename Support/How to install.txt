@@ -1,0 +1,41 @@
+HOW TO INSTALL WAKTUKU
+
+You need macOS 14 or later.
+
+1. Drag WaktuKu onto the Applications folder in this window.
+
+2. Open WaktuKu from Applications. macOS blocks it the first time, because it
+   does not come from a developer registered with Apple. Click Done, not
+   Move to Trash.
+
+3. Open System Settings > Privacy & Security, scroll down, and click
+   Open Anyway next to the message about WaktuKu. Confirm with your password.
+
+4. In the welcome window, choose Allow Access and turn on WaktuKu in the
+   list. It needs this to record window titles. App times work without it.
+
+5. Turn on "Launch at login" if you want WaktuKu to start with your Mac,
+   and choose Done.
+
+From then on, use the clock icon in the menu bar at the top of the screen.
+Can't find it? Open WaktuKu from Applications again to see the welcome window.
+
+
+UPDATE
+
+Quit WaktuKu from its menu, then do steps 1 to 3 again. Your history is kept.
+
+
+YOUR DATA
+
+Everything stays on your Mac, in this folder in your home folder:
+Library/Application Support/WaktuKu
+
+Window titles can contain private information, such as email subjects. Choose
+Pause in the menu when you don't want them recorded.
+
+
+REMOVE
+
+Quit WaktuKu and move it to the Trash. To erase your history too, delete the
+folder above.
