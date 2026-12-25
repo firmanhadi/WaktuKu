@@ -2,6 +2,8 @@
 
 A small, private time tracker for the macOS menu bar. It records which app and window you use, and keeps everything on your Mac, unless you turn on encrypted sync with your own GitHub repository. No third-party libraries.
 
+WaktuKu is an independent project and is not affiliated with Timing or its makers.
+
 ## Features
 
 - Records the active app and window title every 5 seconds
