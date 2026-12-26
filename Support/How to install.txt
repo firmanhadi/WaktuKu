@@ -31,8 +31,9 @@ YOUR DATA
 Everything stays on your Mac, in this folder in your home folder:
 Library/Application Support/WaktuKu
 
-Window titles can contain private information, such as email subjects. Choose
-Pause in the menu when you don't want them recorded.
+Window titles can contain private information, such as email subjects. When you
+don't want them recorded, choose Pause in the menu, or add the app or a keyword
+under Do Not Record.
 
 
 REMOVE
