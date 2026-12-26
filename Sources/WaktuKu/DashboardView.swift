@@ -10,6 +10,7 @@ struct DashboardView: View {
     @ViewState private var followsNow = true
     @ViewState private var report: Report?
     @ViewState private var projectTree: [ProjectNode] = []
+    @ViewState private var entries: [TimeEntry] = []
     @ViewState private var grouping = Grouping.apps
     @ViewState private var isEditingProjects = false
     @ViewState private var isNamingProject = false
@@ -24,6 +25,7 @@ struct DashboardView: View {
     private enum Grouping: String, CaseIterable {
         case apps = "Apps"
         case projects = "Projects"
+        case entries = "Added Time"
     }
 
     private struct Query: Equatable {
@@ -163,6 +165,20 @@ struct DashboardView: View {
         case .projects:
             List(projectTree) { ProjectRow(node: $0, actions: actions) }
                 .listStyle(.inset)
+        case .entries where entries.isEmpty:
+            ContentUnavailableView(
+                "No added time",
+                systemImage: "calendar.badge.plus",
+                description: Text("Click Add Time to add lectures, meetings and other time away from this Mac.")
+            )
+        case .entries:
+            List(entries) { entry in
+                EntryRow(entry: entry) {
+                    tracker.entryDraft = EntryDraft(entry: entry, isNew: false)
+                    openWindow(id: EntryWindow.id)
+                }
+            }
+            .listStyle(.inset)
         }
     }
 
@@ -224,6 +240,10 @@ struct DashboardView: View {
 
             Spacer()
             Text(heading).font(.headline)
+            Button("Add Time…") {
+                tracker.draftEntry(on: isCurrent ? Date() : date)
+                openWindow(id: EntryWindow.id)
+            }
         }
     }
 
@@ -253,6 +273,7 @@ struct DashboardView: View {
             let report = try tracker.report(period, containing: date)
             projectTree = try report.map { try tracker.projectTree(in: $0.interval) } ?? []
             pageProjects = PageProjects(projectTree)
+            entries = try report.map { try tracker.entries(in: $0.interval) } ?? []
             self.report = report
             errorMessage = nil
         } catch {
@@ -395,7 +416,7 @@ private struct AppRow: View {
         }
         Divider()
         Button("New Project…") { actions.newProject(.app(app.bundleID)) }
-        if !tracker.exclusions.apps.contains(app.bundleID) {
+        if app.bundleID != ActivityStore.entryBundleID, !tracker.exclusions.apps.contains(app.bundleID) {
             Button("Do Not Record This App") { actions.doNotRecord(app.bundleID) }
         }
     }

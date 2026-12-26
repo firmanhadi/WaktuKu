@@ -4,8 +4,8 @@ import IOKit
 
 /// Syncs the database with a git repository. All methods block, so call them off the main thread and one at a time.
 ///
-/// Each Mac writes only in its own folder, `devices/<id>`: one encrypted file per day, one with the project list and
-/// one with what is not recorded. Macs therefore never change the same file, and a rejected push is solved by starting again from the
+/// Each Mac writes only in its own folder, `devices/<id>`: one encrypted file per day, one with the project list,
+/// one with what is not recorded and one with manual time entries. Macs therefore never change the same file, and a rejected push is solved by starting again from the
 /// remote.
 public struct SyncEngine: Sendable {
     public enum RemoteState: Sendable { case empty, existing }
@@ -25,6 +25,7 @@ public struct SyncEngine: Sendable {
     }
 
     private static let projectsFile = "projects"
+    private static let entriesFile = "entries"
     private static let exclusionsFile = "exclusions"
     private static let infoFile = "info"
     private let databasePath: String
@@ -142,6 +143,7 @@ public struct SyncEngine: Sendable {
                try store.adoptExclusions(newest.exclusions, updatedAt: newest.updatedAt) {
                 changed = true
             }
+            if try store.adoptEntries(lists([TimeEntry].self, Self.entriesFile, key).flatMap { $0 }) { changed = true }
             try export(store, device, key)
             guard try repository.commitAll() else { break }
             if try repository.push() { break }
@@ -150,8 +152,9 @@ public struct SyncEngine: Sendable {
         }
         try store.setDate(now, for: .exportedThrough)
 
-        let imported = try importOthers(store, device, key)
-        return changed || imported
+        if try importOthers(store, device, key) { changed = true }
+        if changed { try store.transaction { try store.applyEntries() } }
+        return changed
     }
 
     private func export(_ store: ActivityStore, _ device: String, _ key: SyncKey) throws {
@@ -167,6 +170,8 @@ public struct SyncEngine: Sendable {
                 to: "devices/\(device)/\(Self.exclusionsFile)", key
             )
         }
+        let entries = try store.allEntries()
+        if !entries.isEmpty { try write(entries, to: "devices/\(device)/\(Self.entriesFile)", key) }
         if let name = try store.deviceNames()[""] {
             try write(DeviceInfo(name: name), to: "devices/\(device)/\(Self.infoFile)", key)
         }

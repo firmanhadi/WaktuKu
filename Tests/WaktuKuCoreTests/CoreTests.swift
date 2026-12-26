@@ -645,3 +645,85 @@ func privateWindowsAreRecognized(title: String, isPrivate: Bool) {
             == Exclusions(apps: ["a", "b"], keywords: ["Bank", "Klinik"])
     )
 }
+
+/// What the reports show: app, window or entry, project and seconds.
+private func shown(_ store: ActivityStore) throws -> Set<String> {
+    let classifier = ProjectClassifier(projects: try store.projects())
+    return Set(classifier.totals(try store.usages(in: everything)).flatMap { total in
+        total.usages.map { usage in
+            let machine = usage.machineSeconds > 0 ? " + \(Int(usage.machineSeconds)) machine" : ""
+            return "\(usage.appName), \(usage.name ?? "-"), \(total.project?.name ?? "-"), \(Int(usage.seconds))\(machine)"
+        }
+    })
+}
+
+@Test func addedTimeCoversRecordedTimeAndCanBeRemoved() throws {
+    let (store, recorder) = try makeRecorder()
+    let teaching = Project(name: "Teaching")
+    try store.saveProjects([teaching, Project(name: "Research", keywords: ["workshop"], apps: ["test.editor"])])
+    for second in stride(from: 0.0, through: 60, by: 10) { try recorder.record(.active(editor), at: at(second)) }
+    // Nobody is there from 60 to 200, and the computer works for a part of that.
+    try recorder.record(.working(editor, awaySince: at(60), busySince: at(60)), at: at(70))
+    try recorder.record(.working(editor, awaySince: at(60), busySince: at(60)), at: at(80))
+    try recorder.record(.active(browser), at: at(200))
+    try recorder.record(.active(browser), at: at(220))
+    let before = try shown(store)
+    #expect(before == ["Editor, a.txt, Research, 60 + 20 machine", "Browser, News, -, 20"])
+    #expect(try store.gaps(in: DateInterval(start: at(0), end: at(230))) == [
+        DateInterval(start: at(60), end: at(200)), DateInterval(start: at(220), end: at(230)),
+    ])
+
+    var entry = TimeEntry(start: at(40), end: at(210), name: " Lecture ", projectID: teaching.id)
+    try store.saveEntry(entry, now: at(230))
+    #expect(try shown(store) == [
+        "Editor, a.txt, Research, 40 + 20 machine", "Editor, Lecture: a.txt, Teaching, 20",
+        "Manual entry, Lecture, Teaching, 140", "Browser, Lecture: News, Teaching, 10", "Browser, News, -, 10",
+    ])
+    #expect(try store.totalSeconds(in: everything) == (220, 20))
+    let stats = try Stats(store: store, interval: everything, filter: StatsFilter(search: "lecture"))
+    #expect(stats.total == 170)
+    #expect(stats.deviceNames == ["Manual entry", "This Mac"])
+
+    // Without a project, recorded time keeps its own and keywords sort the rest.
+    entry = try store.entries(in: everything)[0]
+    #expect(entry.name == "Lecture")
+    entry.projectID = nil
+    entry.name = "Workshop"
+    entry.start = at(100)
+    entry.end = at(150)
+    try store.saveEntry(entry, now: at(230))
+    #expect(try shown(store) == before.union(["Manual entry, Workshop, Research, 50"]))
+
+    try store.deleteEntry(entry.id)
+    #expect(try shown(store) == before)
+    #expect(try store.entries(in: everything) == [])
+}
+
+@Test func impossibleEntriesAreRefused() throws {
+    let store = try ActivityStore(path: ":memory:")
+    let first = TimeEntry(start: at(0), end: at(100), name: "Seminar")
+    try store.saveEntry(first, now: at(1000))
+    for (start, end, error) in [
+        (50.0, 150.0, TimeEntryError.overlaps("Seminar")), (300, 300, .endsBeforeStart), (300, 200, .endsBeforeStart),
+        (900, 1001, .endsInFuture), (-90_000, -100, .tooLong),
+    ] {
+        #expect(throws: error) { try store.saveEntry(TimeEntry(start: at(start), end: at(end)), now: at(1000)) }
+    }
+    try store.saveEntry(TimeEntry(start: at(100), end: at(200)), now: at(1000))
+    // An entry does not overlap with itself.
+    try store.saveEntry(first, now: at(1001))
+    #expect(try store.entries(in: everything).map(\.name) == ["Seminar", "Manual entry"])
+    #expect(try seconds(store) == ["manual-entry": 200])
+}
+
+@Test func addingTimeDoesNotDisturbRecording() throws {
+    let (store, recorder) = try makeRecorder()
+    for second in stride(from: 0.0, through: 100, by: 10) { try recorder.record(.active(editor), at: at(second)) }
+    // Part of the segment that is still being recorded.
+    try store.saveEntry(TimeEntry(start: at(20), end: at(50), name: "Call"), now: at(105))
+    try recorder.record(.active(editor), at: at(110))
+    try recorder.record(.active(editor), at: at(120))
+    #expect(try shown(store) == ["Editor, a.txt, -, 90", "Editor, Call: a.txt, -, 30"])
+    try recorder.record(.away(since: at(115)), at: at(130))
+    #expect(try seconds(store) == ["test.editor": 115])
+}

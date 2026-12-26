@@ -13,6 +13,7 @@ WaktuKu is an independent project and is not affiliated with Timing or its maker
 - Shows stats for any dates, devices or search words: time per project, average weekday and hour, productivity, and your most used apps
 - Sorts time into projects by app and by keywords
 - Restores and combines your history on several Macs through a private GitHub repository (optional)
+- Lets you add time by hand, such as lectures and meetings
 - Skips apps and pages you don't want recorded, and does not store the titles of private browser windows
 - Pause, idle limit, and launch at login from the menu bar
 
@@ -76,6 +77,16 @@ The **Stats** tab of the dashboard covers any dates: choose a preset such as **P
 - **Devices** limits everything to one or more devices.
 - **Productivity** is the average rating of your projects, weighted by time: 0% is very unproductive, 50% neutral, 100% very productive. Unassigned time counts as neutral.
 - The chart shows outermost projects and the projects directly inside them. The eight largest have their own color. The rest are shown together as **Other projects**.
+
+## Adding time
+
+Choose **Add Time…** in the menu or the dashboard to add a lecture, a meeting or field work. **Fill a Gap** lists the parts of that day, from 10 minutes, without any activity.
+
+- Time WaktuKu recorded in between is not counted twice. It moves to the project you choose, or stays in its own with **Automatic**.
+- **Added Time** in the dashboard lists your entries for the day or week, to change or delete them. Deleting one brings back what was there before.
+- An entry can be up to 24 hours long, has to be in the past, and cannot overlap with another one.
+- Entries are synced to your other Macs. If you change one on two Macs, the newest change wins.
+- Manual entries imported from Timing are part of the history, and cannot be changed here.
 
 ## Do not record
 

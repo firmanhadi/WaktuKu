@@ -277,16 +277,16 @@ extension ActivityStore {
     func forEachSegment(in interval: DateInterval, _ body: (SegmentRow) -> Void) throws {
         _ = try query(
             """
-            SELECT started_at, ended_at, bundle_id, app_name, title, kind, project, device, source, entry
-            FROM segment WHERE \(Self.overlaps) AND ended_at > started_at ORDER BY started_at
+            SELECT started_at, ended_at, bundle_id, app_name, title, kind, device, source, \(Self.entryColumns)
+            FROM \(Self.withEntries) WHERE \(Self.overlaps) AND ended_at > started_at ORDER BY started_at
             """,
             [.date(interval.start), .date(interval.end)]
         ) {
             body(SegmentRow(
                 start: sqlite3_column_double($0, 0), end: sqlite3_column_double($0, 1),
                 bundleID: Self.text($0, 2), appName: Self.text($0, 3), title: Self.text($0, 4),
-                kind: sqlite3_column_int64($0, 5), project: Self.text($0, 6),
-                device: Self.text($0, 7), source: Self.text($0, 8), entry: Self.text($0, 9)
+                kind: sqlite3_column_int64($0, 5), project: Self.text($0, 8),
+                device: Self.text($0, 6), source: Self.text($0, 7), entry: Self.text($0, 9)
             ))
         }
     }

@@ -32,6 +32,11 @@ struct WaktuKuApp: App {
         }
         .defaultSize(width: 900, height: 760)
 
+        Window("Manual Time", id: EntryWindow.id) {
+            EntryWindow().environmentObject(tracker)
+        }
+        .windowResizability(.contentSize)
+
         Window("Do Not Record", id: ExclusionsView.windowID) {
             ExclusionsView().environmentObject(tracker)
         }
@@ -119,6 +124,11 @@ private struct MenuView: View {
             HStack {
                 Button("Open Dashboard") {
                     openWindow(id: "dashboard")
+                    NSApp.activate()
+                }
+                Button("Add Time…") {
+                    tracker.draftEntry(on: Date())
+                    openWindow(id: EntryWindow.id)
                     NSApp.activate()
                 }
                 Spacer()

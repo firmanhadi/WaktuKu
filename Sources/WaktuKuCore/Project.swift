@@ -185,9 +185,9 @@ public struct Usage: Identifiable, Equatable, Sendable {
     public var title: String
     public var seconds: TimeInterval
     public var machineSeconds: TimeInterval = 0
-    /// The project this time had where it was imported from.
+    /// The project this time had where it was imported from, or that of the manual time entry.
     public var importedProject: Project.ID?
-    /// The name of the imported manual time entry that covers it.
+    /// The name of the manual time entry that covers it.
     public var entry = ""
     public var id: [String] { [bundleID, appName, title, importedProject?.uuidString ?? "", entry] }
 
@@ -251,7 +251,7 @@ public struct ProjectNode: Identifiable, Equatable, Sendable {
 /// with, as long as that project exists.
 ///
 /// A page or window that is assigned to a project itself goes there in any case, except for the time covered by an
-/// imported manual entry.
+/// manual entry.
 ///
 /// Matching ignores case and accents. A keyword matches words that start with it, so "paper" finds
 /// "Papers" and "paper2". Keywords of up to 3 characters must match a whole word: "TA" does not find "table".

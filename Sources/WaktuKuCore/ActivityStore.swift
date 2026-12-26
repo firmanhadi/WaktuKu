@@ -105,7 +105,10 @@ public final class ActivityStore {
         try addColumn("titles", "TEXT NOT NULL DEFAULT ''", to: "project")
         // One per line, with a tab between the bundle ID and the keyword.
         try addColumn("app_keywords", "TEXT NOT NULL DEFAULT ''", to: "project")
-        try execute("PRAGMA user_version = 9")
+        // Added in version 10. The entry of the user that covers this time.
+        try addColumn("entry_id", "TEXT NOT NULL DEFAULT ''", to: "segment")
+        try createEntryTable()
+        try execute("PRAGMA user_version = 10")
     }
 
     private func addColumn(_ column: String, _ definition: String, to table: String) throws {
@@ -233,9 +236,9 @@ public final class ActivityStore {
     public func usages(in interval: DateInterval) throws -> [Usage] {
         try query(
             """
-            SELECT bundle_id, app_name, title, \(Self.columns), project, entry
-            FROM segment WHERE \(Self.overlaps)
-            GROUP BY bundle_id, app_name, title, project, entry \(Self.notEmpty)
+            SELECT bundle_id, app_name, title, \(Self.columns), \(Self.entryColumns)
+            FROM \(Self.withEntries) WHERE \(Self.overlaps)
+            GROUP BY bundle_id, app_name, title, 6, 7 \(Self.notEmpty)
             """,
             [.date(interval.start), .date(interval.end)]
         ) {

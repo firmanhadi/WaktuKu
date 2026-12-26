@@ -130,6 +130,7 @@ extension ActivityStore {
         )
         let newProjects = try transaction {
             let added = try addProjects(projects, apps: appProjects)
+            try applyEntries()
             try set(Self.timingImportVersion, for: .timingImported)
             // The next sync has to send days it already considered done.
             try run("DELETE FROM setting WHERE key = ?", [.text(Setting.exportedThrough.rawValue)])
@@ -185,8 +186,8 @@ extension ActivityStore {
                 let start = max(entry.start, covered)
                 guard start < entry.end else { continue }
                 covered = entry.end
-                try split(device, at: start)
-                try split(device, at: entry.end)
+                try split(at: Date(timeIntervalSince1970: start))
+                try split(at: Date(timeIntervalSince1970: entry.end))
                 try run(
                     """
                     UPDATE segment SET entry = ?1, project = CASE ?2 WHEN '' THEN project ELSE ?2 END
@@ -229,20 +230,6 @@ extension ActivityStore {
             )
             start = next
         }
-    }
-
-    /// Cuts segments in two, so that none crosses this moment.
-    private func split(_ device: String, at time: Double) throws {
-        let crossing = "device = ?1 AND started_at < ?2 AND ended_at > ?2 AND started_at >= ?2 - \(Self.maxSegmentLength)"
-        try run(
-            """
-            INSERT INTO segment (started_at, ended_at, bundle_id, app_name, title, kind, device, project, source, entry)
-            SELECT ?2, ended_at, bundle_id, app_name, title, kind, device, project, source, entry
-            FROM segment WHERE \(crossing)
-            """,
-            [.text(device), .double(time)]
-        )
-        try run("UPDATE segment SET ended_at = ?2 WHERE \(crossing)", [.text(device), .double(time)])
     }
 
     // MARK: Projects

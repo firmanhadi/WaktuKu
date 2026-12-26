@@ -446,3 +446,57 @@ private func makeTimingDatabase(in folder: URL, entries: String? = nil) throws -
     #expect(try two.store().privateTitles().isEmpty)
     #expect(try two.totals() == ["brave": 10])
 }
+
+@Test func addedTimeIsSharedBetweenMacs() throws {
+    let cloud = try Cloud()
+    let (one, two) = (try Mac("one", cloud), try Mac("two", cloud))
+    func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+    try one.record("editor", at: 0, seconds: 60)
+    try two.record("browser", at: 100, seconds: 50)
+    for mac in [one, two] { try mac.engine.setUp(passphrase: passphrase) }
+    // Both Macs add time before they know about each other.
+    let lecture = TimeEntry(start: at(50), end: at(200), name: "Lecture")
+    try one.store().saveEntry(lecture, now: at(1000))
+    try two.store().saveEntry(TimeEntry(start: at(300), end: at(400), name: "Meeting"), now: at(1001))
+    #expect(try one.totals() == ["editor": 60, "manual-entry": 140])
+    for mac in [one, two, one] { _ = try mac.engine.sync() }
+    for mac in [one, two] {
+        // The time on the other Mac fills a part of the lecture.
+        #expect(try mac.totals() == ["editor": 60, "browser": 50, "manual-entry": 190])
+        #expect(try mac.store().entries(in: all).map(\.name) == ["Lecture", "Meeting"])
+    }
+    let commits = try cloud.commitCount()
+    for mac in [one, two] { #expect(try mac.engine.sync() == false) }
+    #expect(try cloud.commitCount() == commits)
+
+    // More time from the other Mac takes the place of added time.
+    try two.record("browser", at: 160, seconds: 20)
+    // Deleting reaches the other Mac, which does not bring the entry back.
+    try two.store().deleteEntry(try two.store().entries(in: all)[1].id, now: at(1002))
+    for mac in [two, one, two] { _ = try mac.engine.sync() }
+    for mac in [one, two] { #expect(try mac.totals() == ["editor": 60, "browser": 70, "manual-entry": 70]) }
+
+    var renamed = lecture
+    renamed.name = "Guest lecture"
+    try two.store().saveEntry(renamed, now: at(1003))
+    for mac in [two, one] { _ = try mac.engine.sync() }
+    #expect(try one.store().entries(in: all).map(\.name) == ["Guest lecture"])
+}
+
+@Test func addedTimeSurvivesATimingImport() throws {
+    let cloud = try Cloud()
+    let mac = try Mac("mac", cloud)
+    let timing = try makeTimingDatabase(in: cloud.folder)
+    let store = try mac.store()
+    try store.saveEntry(
+        TimeEntry(start: start.addingTimeInterval(-89_800), end: start.addingTimeInterval(-89_000), name: "Field work"),
+        now: start
+    )
+    #expect(try mac.totals() == ["manual-entry": 800])
+    for _ in 1...2 {
+        _ = try mac.store().importTiming(from: timing, machineID: "mac")
+        // 600 of the 800 seconds of Zen are inside the entry.
+        #expect(try mac.totals()["manual-entry"] == 200)
+        #expect(try mac.totals()["zen"] == 800)
+    }
+}

@@ -14,6 +14,8 @@ final class Tracker: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var projects: [Project] = []
     @Published private(set) var exclusions = Exclusions()
+    /// What the entry window shows.
+    @Published var entryDraft: EntryDraft?
     @Published private(set) var launchesAtLogin = SMAppService.mainApp.status == .enabled
 
     @Published var isPaused = false {
@@ -104,6 +106,48 @@ final class Tracker: ObservableObject {
         try store?.saveExclusions(exclusions)
         try loadExclusions()
         tick()
+    }
+
+    func entries(in interval: DateInterval) throws -> [TimeEntry] { try store?.entries(in: interval) ?? [] }
+
+    func saveEntry(_ entry: TimeEntry) throws {
+        // Store the latest seconds first, so that they count as recorded.
+        interrupt()
+        defer { tick() }
+        try store?.saveEntry(entry)
+    }
+
+    func deleteEntry(_ id: TimeEntry.ID) throws {
+        try store?.deleteEntry(id)
+        tick()
+    }
+
+    /// The longer parts of a day without recorded or added time. Today also counts until now, but the time before the
+    /// first and, on other days, after the last activity does not.
+    func gaps(on date: Date) throws -> [DateInterval] {
+        let day = Period.day.interval(containing: date)
+        let isToday = day.contains(Date())
+        guard day.start < Date(), let gaps = try store?.gaps(
+            in: DateInterval(start: day.start, end: isToday ? Date() : day.end)
+        ) else { return [] }
+        return gaps.filter { $0.start > day.start && (isToday || $0.end < day.end) && $0.duration >= 600 }.map { gap in
+            let end = Self.wholeMinute(gap.end.addingTimeInterval(59))
+            return DateInterval(start: Self.wholeMinute(gap.start), end: end > Date() ? Self.wholeMinute(Date()) : end)
+        }
+    }
+
+    /// The entry window shows no seconds, and hidden ones would make two adjacent entries overlap.
+    private static func wholeMinute(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded(.down) * 60)
+    }
+
+    /// Prepares a new entry, for the last gap of that day if there is one.
+    func draftEntry(on date: Date) {
+        let day = Period.day.interval(containing: date)
+        let morning = DateInterval(start: day.start.addingTimeInterval(9 * 3600), duration: 3600)
+        let lastHour = DateInterval(start: Self.wholeMinute(Date()).addingTimeInterval(-3600), duration: 3600)
+        let interval = (try? gaps(on: date))?.last ?? (day.contains(Date()) ? lastHour : morning)
+        entryDraft = EntryDraft(entry: TimeEntry(start: interval.start, end: interval.end), isNew: true)
     }
 
     func privateTitleCount() throws -> Int { try store?.privateTitles().count ?? 0 }
