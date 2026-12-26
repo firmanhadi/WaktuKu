@@ -22,6 +22,11 @@ public final class ActivityRecorder {
     private let maxGap: TimeInterval
     private var open: Open?
     private var isAway = false
+    private var filter = RecordingFilter(Exclusions())
+
+    public var exclusions = Exclusions() {
+        didSet { filter = RecordingFilter(exclusions) }
+    }
 
     /// - Parameter maxGap: Longer silences between observations (sleep, a hung app) are not counted as work.
     public init(store: ActivityStore, maxGap: TimeInterval = 20) {
@@ -33,11 +38,13 @@ public final class ActivityRecorder {
         switch observation {
         case .active(let activity):
             isAway = false
+            guard let activity = filter.allowed(activity) else { return try interrupt(at: now) }
             try extendOrStart(activity, .active, at: now)
         case .away(let since):
             open = nil
             try leave(since: since, at: now)
         case .working(let activity, let awaySince, let busySince):
+            guard let activity = filter.allowed(activity) else { return try record(.away(since: awaySince), at: now) }
             if isAway {
                 try extendOrStart(activity, .machine, at: now)
             } else {

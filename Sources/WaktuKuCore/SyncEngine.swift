@@ -4,8 +4,8 @@ import IOKit
 
 /// Syncs the database with a git repository. All methods block, so call them off the main thread and one at a time.
 ///
-/// Each Mac writes only in its own folder, `devices/<id>`: one encrypted file per day and one with the project
-/// list. Macs therefore never change the same file, and a rejected push is solved by starting again from the
+/// Each Mac writes only in its own folder, `devices/<id>`: one encrypted file per day, one with the project list and
+/// one with what is not recorded. Macs therefore never change the same file, and a rejected push is solved by starting again from the
 /// remote.
 public struct SyncEngine: Sendable {
     public enum RemoteState: Sendable { case empty, existing }
@@ -15,11 +15,17 @@ public struct SyncEngine: Sendable {
         var projects: [Project]
     }
 
+    private struct ExclusionList: Codable, Equatable {
+        var updatedAt: Date
+        var exclusions: Exclusions
+    }
+
     private struct DeviceInfo: Codable, Equatable {
         var name: String
     }
 
     private static let projectsFile = "projects"
+    private static let exclusionsFile = "exclusions"
     private static let infoFile = "info"
     private let databasePath: String
     private let folder: URL
@@ -86,6 +92,7 @@ public struct SyncEngine: Sendable {
         let store = try ActivityStore(path: databasePath)
         try store.forgetSyncProgress()
         try combineProjects(store, key, now)
+        try combineExclusions(store, key, now)
 
         let file = Self.keyFile(in: folder)
         guard FileManager.default.createFile(
@@ -97,10 +104,17 @@ public struct SyncEngine: Sendable {
     private func combineProjects(_ store: ActivityStore, _ key: SyncKey, _ now: Date) throws {
         let local = try store.projects()
         guard !local.isEmpty else { return }
-        let shared = try projectLists(key).max { $0.updatedAt < $1.updatedAt }?.projects ?? []
+        let shared = try lists(ProjectList.self, Self.projectsFile, key).max { $0.updatedAt < $1.updatedAt }?.projects ?? []
         let sharedIDs = Set(shared.map(\.id))
         let onlyHere = local.filter { !sharedIDs.contains($0.id) }
         if !onlyHere.isEmpty { try store.saveProjects(shared + onlyHere, at: now) }
+    }
+
+    private func combineExclusions(_ store: ActivityStore, _ key: SyncKey, _ now: Date) throws {
+        let local = try store.exclusions()
+        guard local != Exclusions() else { return }
+        let shared = try lists(ExclusionList.self, Self.exclusionsFile, key).max { $0.updatedAt < $1.updatedAt }
+        try store.saveExclusions((shared?.exclusions ?? Exclusions()).adding(local), at: now)
     }
 
     // MARK: Sync
@@ -119,8 +133,13 @@ public struct SyncEngine: Sendable {
             guard try repository.checkOutRemote(), let header = try header(), header.accepts(key) else {
                 throw SyncError.notSetUp
             }
-            if let newest = try projectLists(key).max(by: { $0.updatedAt < $1.updatedAt }),
+            if let newest = try lists(ProjectList.self, Self.projectsFile, key).max(by: { $0.updatedAt < $1.updatedAt }),
                try store.adoptProjects(newest.projects, updatedAt: newest.updatedAt) {
+                changed = true
+            }
+            if let newest = try lists(ExclusionList.self, Self.exclusionsFile, key)
+                .max(by: { $0.updatedAt < $1.updatedAt }),
+               try store.adoptExclusions(newest.exclusions, updatedAt: newest.updatedAt) {
                 changed = true
             }
             try export(store, device, key)
@@ -140,6 +159,12 @@ public struct SyncEngine: Sendable {
             try write(
                 ProjectList(updatedAt: updatedAt, projects: try store.projects()),
                 to: "devices/\(device)/\(Self.projectsFile)", key
+            )
+        }
+        if let updatedAt = try store.date(.exclusionsUpdatedAt) {
+            try write(
+                ExclusionList(updatedAt: updatedAt, exclusions: try store.exclusions()),
+                to: "devices/\(device)/\(Self.exclusionsFile)", key
             )
         }
         if let name = try store.deviceNames()[""] {
@@ -190,11 +215,12 @@ public struct SyncEngine: Sendable {
         }
     }
 
-    private func projectLists(_ key: SyncKey) throws -> [ProjectList] {
+    /// The same file of every Mac.
+    private func lists<T: Decodable>(_ type: T.Type, _ file: String, _ key: SyncKey) throws -> [T] {
         try devices().compactMap { device in
-            let path = "devices/\(device)/\(Self.projectsFile)"
+            let path = "devices/\(device)/\(file)"
             guard let data = try? Data(contentsOf: url(path)) else { return nil }
-            return try decode(ProjectList.self, from: data, path, key)
+            return try decode(type, from: data, path, key)
         }
     }
 

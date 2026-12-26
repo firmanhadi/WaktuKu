@@ -13,6 +13,7 @@ WaktuKu is an independent project and is not affiliated with Timing or its maker
 - Shows stats for any dates, devices or search words: time per project, average weekday and hour, productivity, and your most used apps
 - Sorts time into projects by app and by keywords
 - Restores and combines your history on several Macs through a private GitHub repository (optional)
+- Skips apps and pages you don't want recorded, and does not store the titles of private browser windows
 - Pause, idle limit, and launch at login from the menu bar
 
 ## Install
@@ -76,6 +77,16 @@ The **Stats** tab of the dashboard covers any dates: choose a preset such as **P
 - **Productivity** is the average rating of your projects, weighted by time: 0% is very unproductive, 50% neutral, 100% very productive. Unassigned time counts as neutral.
 - The chart shows outermost projects and the projects directly inside them. The eight largest have their own color. The rest are shown together as **Other projects**.
 
+## Do not record
+
+Choose **Do Not Record…** in the menu to list apps and keywords that WaktuKu skips. Their time is not counted at all, also not as machine time. To skip an app you see in the dashboard, click **Assign** in its row and choose **Do Not Record This App**.
+
+- Keywords work as in projects: they match the app name or window title, so `internet banking` skips every page with that in its title.
+- The list applies from now on. Time already recorded stays.
+- It is synced to your other Macs, but the Windows recorder does not use it.
+
+**Private browser windows:** their time counts, but the title is not stored. WaktuKu recognizes them by the end of the title, such as "(Private)" or "(Incognito)", so this needs a browser in English. Safari, Arc and Dia don't show it in the title. If older titles from private windows are in your history, the same window can remove them.
+
 ## Machine time
 
 When you go idle, lock the screen, or the screen turns off, WaktuKu keeps watching the app you left in front. Machine time is counted while that app, or a program it started, does one of these:
@@ -105,7 +116,7 @@ The names of your Macs are synced too, for the device filter.
 
 **On this Mac:** the key is in `~/Library/Application Support/WaktuKu/sync.key`, next to the unencrypted history.
 
-**Deleting:** erasing the history on one Mac does not erase the copy on GitHub. To remove it completely, delete the GitHub repository.
+**Deleting:** removing titles of private windows replaces them in the current files on GitHub, but older encrypted versions stay in the repository's history. Erasing the history on one Mac does not erase the copy on GitHub. To remove it completely, delete the GitHub repository.
 
 ## Windows
 
@@ -140,7 +151,7 @@ The certificate is valid for one year; after that, create a new one and allow ac
 
 ## Your data
 
-Everything is in `~/Library/Application Support/WaktuKu/waktuku.db`, a SQLite file that is not encrypted. Window titles can contain private information, such as email subjects and pages in private browser windows. Pause tracking when you don't want them recorded. To erase all history, quit the app and delete that folder.
+Everything is in `~/Library/Application Support/WaktuKu/waktuku.db`, a SQLite file that is not encrypted. Window titles can contain private information, such as email subjects. Pause tracking, or use **[Do Not Record](#do-not-record)**, when you don't want them recorded. To erase all history, quit the app and delete that folder.
 
 ## Limits
 

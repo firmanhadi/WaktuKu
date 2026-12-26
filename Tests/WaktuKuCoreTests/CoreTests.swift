@@ -566,3 +566,82 @@ func statsRanges(preset: StatsRange.Preset, start: String, end: String, previous
     #expect(formatDuration(7200) == "2h")
     #expect(formatDuration(7500) == "2h 5m")
 }
+
+@Test func excludedActivityIsNotRecorded() throws {
+    let (store, recorder) = try makeRecorder()
+    recorder.exclusions = Exclusions(apps: ["test.bank"], keywords: ["internet banking"])
+    let bank = Activity(bundleID: "test.bank", appName: "Bank", title: "Balance")
+    var page = browser
+    page.title = "Internet Banking - Login"
+
+    try recorder.record(.active(editor), at: at(0))
+    try recorder.record(.active(bank), at: at(10))
+    try recorder.record(.active(bank), at: at(20))
+    try recorder.record(.active(page), at: at(30))
+    try recorder.record(.active(browser), at: at(40))
+    try recorder.record(.active(browser), at: at(45))
+    #expect(try seconds(store) == ["test.editor": 10, "test.browser": 5])
+
+    // An excluded app that keeps working while nobody is there gives no machine time either.
+    try recorder.record(.active(bank), at: at(50))
+    try recorder.record(.working(bank, awaySince: at(47), busySince: at(47)), at: at(60))
+    try recorder.record(.working(bank, awaySince: at(47), busySince: at(47)), at: at(70))
+    #expect(try store.totalSeconds(in: everything).machine == 0)
+    #expect(try seconds(store) == ["test.editor": 10, "test.browser": 7])
+
+    recorder.exclusions = Exclusions()
+    try recorder.record(.active(bank), at: at(80))
+    try recorder.record(.active(bank), at: at(90))
+    #expect(try seconds(store)["test.bank"] == 10)
+}
+
+@Test(arguments: [
+    ("News - Brave (Private)", true), ("New Tab - Google Chrome (Incognito)", true),
+    ("News — Private Browsing", true), ("News — Mozilla Firefox (Private Browsing)", true),
+    ("News – Firefox – Private Browsing", true), ("Mozilla Firefox Private Browsing", true),
+    ("News - Google Chrome - Work (Incognito)", true), ("News - Microsoft Edge (InPrivate)", true),
+    ("Brave (Private)", true), ("News - Brave", false), ("Private browsing explained - Brave", false),
+    ("Notes (Private)", false), ("Private - Project plan", false), ("News - Brave - Private", false), ("", false),
+])
+func privateWindowsAreRecognized(title: String, isPrivate: Bool) {
+    #expect(PageTitle.isPrivate(title) == isPrivate)
+}
+
+@Test func privateWindowsAreRecordedWithoutTitle() throws {
+    let (store, recorder) = try makeRecorder()
+    var page = browser
+    page.title = "Secret - Brave (Private)"
+    try recorder.record(.active(page), at: at(0))
+    try recorder.record(.active(page), at: at(10))
+    // Keywords still see the title.
+    recorder.exclusions = Exclusions(keywords: ["secret"])
+    try recorder.record(.active(page), at: at(20))
+    try recorder.record(.active(page), at: at(30))
+    #expect(try store.titleTotals(bundleID: "test.browser", in: everything) == [TitleTotal(title: "", seconds: 20)])
+}
+
+@Test func oldPrivateTitlesCanBeRemoved() throws {
+    let store = try ActivityStore(path: ":memory:")
+    for (index, title) in ["It's \"secret\" - Brave (Private)", "Private school - Brave", "News"].enumerated() {
+        let start = at(Double(index) * 10)
+        _ = try store.insert(
+            Activity(bundleID: "test.browser", appName: "Browser", title: title), .active,
+            from: start, to: start.addingTimeInterval(Double(index + 1))
+        )
+    }
+    #expect(try store.privateTitles() == ["It's \"secret\" - Brave (Private)"])
+    try store.removePrivateTitles()
+    #expect(try store.privateTitles() == [])
+    #expect(try store.titleTotals(bundleID: "test.browser", in: everything) == [
+        TitleTotal(title: "News", seconds: 3), TitleTotal(title: "Private school - Brave", seconds: 2),
+        TitleTotal(title: "", seconds: 1),
+    ])
+}
+
+@Test func exclusionsAreAddedOnce() {
+    let exclusions = Exclusions(apps: ["a"], keywords: ["Bank"])
+    #expect(
+        exclusions.adding(Exclusions(apps: ["a", "b"], keywords: [" bank ", " ", "Klinik"]))
+            == Exclusions(apps: ["a", "b"], keywords: ["Bank", "Klinik"])
+    )
+}

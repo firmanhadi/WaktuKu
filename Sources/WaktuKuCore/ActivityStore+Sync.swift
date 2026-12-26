@@ -46,6 +46,8 @@ extension ActivityStore {
         case projectsUpdatedAt = "projects_updated_at"
         case exportedThrough = "exported_through"
         case timingImported = "timing_imported"
+        case exclusions
+        case exclusionsUpdatedAt = "exclusions_updated_at"
     }
 
     // MARK: Settings

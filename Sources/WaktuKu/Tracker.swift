@@ -13,6 +13,7 @@ final class Tracker: ObservableObject {
     @Published private(set) var canReadTitles = ActivitySampler.canReadTitles
     @Published private(set) var errorMessage: String?
     @Published private(set) var projects: [Project] = []
+    @Published private(set) var exclusions = Exclusions()
     @Published private(set) var launchesAtLogin = SMAppService.mainApp.status == .enabled
 
     @Published var isPaused = false {
@@ -48,6 +49,7 @@ final class Tracker: ObservableObject {
             self.store = store
             recorder = ActivityRecorder(store: store)
             try loadProjects()
+            try loadExclusions()
         } catch {
             errorMessage = error.localizedDescription
             return
@@ -98,10 +100,24 @@ final class Tracker: ObservableObject {
         try saveProjects(projects)
     }
 
+    func saveExclusions(_ exclusions: Exclusions) throws {
+        try store?.saveExclusions(exclusions)
+        try loadExclusions()
+        tick()
+    }
+
+    func privateTitleCount() throws -> Int { try store?.privateTitles().count ?? 0 }
+
+    func removePrivateTitles() throws {
+        try store?.removePrivateTitles()
+        revision += 1
+    }
+
     /// Shows what a sync added to the database.
     func reload() {
         do {
             try loadProjects()
+            try loadExclusions()
             today = try report(.day, containing: Date())
             revision += 1
         } catch {
@@ -112,6 +128,12 @@ final class Tracker: ObservableObject {
     private func loadProjects() throws {
         projects = try store?.projects() ?? []
         classifier = ProjectClassifier(projects: projects)
+    }
+
+    private func loadExclusions() throws {
+        let saved = try store?.exclusions() ?? Exclusions()
+        exclusions = saved
+        recorder?.exclusions = saved
     }
 
     func setLaunchesAtLogin(_ enabled: Bool) {

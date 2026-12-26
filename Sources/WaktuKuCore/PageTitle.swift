@@ -40,6 +40,25 @@ public enum PageTitle {
         return site.contains(where: \.isLetter) && site.count <= 40 ? site : nil
     }
 
+    /// Whether the browser says at the end of the title that the window is private, as in "News - Brave (Private)" or,
+    /// without its own name, "News — Private Browsing".
+    public static func isPrivate(_ title: String) -> Bool {
+        var rest = title[...]
+        var ending = ""
+        for _ in 0..<2 {
+            let separator = lastSeparator(in: rest, dashes)
+            let part = rest[(separator?.upperBound ?? rest.startIndex)...]
+            ending = part.lowercased() + " " + ending
+            if browsers.contains(nameOnly(part)) {
+                return ["(private", "(incognito", "inprivate", "private browsing"].contains(where: ending.contains)
+            }
+            if ending.trimmingCharacters(in: CharacterSet(charactersIn: " ()")) == "private browsing" { return true }
+            guard let separator else { return false }
+            rest = rest[..<separator.lowerBound]
+        }
+        return false
+    }
+
     static func key(_ title: String) -> String { ProjectClassifier.fold(normalize(title)) }
 
     /// "Brave (Private)" is "brave".

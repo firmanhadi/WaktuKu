@@ -410,3 +410,39 @@ private func makeTimingDatabase(in folder: URL, entries: String? = nil) throws -
     #expect(try store.totalSeconds(in: last).machine == 3600)
     #expect(try store.totalSeconds(in: DateInterval(start: start, duration: 60 * 3600)).machine == 60 * 3600)
 }
+
+@Test func exclusionsReachOtherMacs() throws {
+    let cloud = try Cloud()
+    let (one, two) = (try Mac("one", cloud), try Mac("two", cloud))
+    try one.store().saveExclusions(Exclusions(apps: ["bank"]), at: start)
+    try two.store().saveExclusions(Exclusions(keywords: ["klinik"]), at: start.addingTimeInterval(1))
+    // Joining keeps what either Mac left out. Later, the newest list wins, so that something can be removed again.
+    try one.engine.setUp(passphrase: passphrase, now: start.addingTimeInterval(2))
+    _ = try one.engine.sync()
+    try two.engine.setUp(passphrase: passphrase, now: start.addingTimeInterval(3))
+    for mac in [two, one] { _ = try mac.engine.sync() }
+    for mac in [one, two] {
+        #expect(try mac.store().exclusions() == Exclusions(apps: ["bank"], keywords: ["klinik"]))
+    }
+    try one.store().saveExclusions(Exclusions(keywords: ["klinik"]), at: start.addingTimeInterval(4))
+    for mac in [one, two] { _ = try mac.engine.sync() }
+    #expect(try two.store().exclusions() == Exclusions(keywords: ["klinik"]))
+}
+
+@Test func removedPrivateTitlesAreReplacedOnOtherMacs() throws {
+    let cloud = try Cloud()
+    let (one, two) = (try Mac("one", cloud), try Mac("two", cloud))
+    let store = try one.store()
+    _ = try store.insert(
+        Activity(bundleID: "brave", appName: "Brave", title: "Secret - Brave (Private)"), .active,
+        from: start.addingTimeInterval(-500_000), to: start.addingTimeInterval(-499_990)
+    )
+    for mac in [one, two] { try mac.engine.setUp(passphrase: passphrase) }
+    for mac in [one, two] { _ = try mac.engine.sync() }
+    #expect(try two.store().privateTitles().count == 1)
+
+    try store.removePrivateTitles()
+    for mac in [one, two] { _ = try mac.engine.sync() }
+    #expect(try two.store().privateTitles().isEmpty)
+    #expect(try two.totals() == ["brave": 10])
+}

@@ -32,6 +32,11 @@ struct WaktuKuApp: App {
         }
         .defaultSize(width: 900, height: 760)
 
+        Window("Do Not Record", id: ExclusionsView.windowID) {
+            ExclusionsView().environmentObject(tracker)
+        }
+        .windowResizability(.contentSize)
+
         Window("GitHub Sync", id: "sync") {
             SyncView().environmentObject(sync)
         }
@@ -93,6 +98,10 @@ private struct MenuView: View {
                 set: { tracker.setLaunchesAtLogin($0) }
             ))
 
+            Button("Do Not Record…") {
+                openWindow(id: ExclusionsView.windowID)
+                NSApp.activate()
+            }
             if sync.canImportTiming {
                 Button(sync.timingImport == .outdated ? "Update Timing Import…" : "Import from Timing…") {
                     openWindow(id: "timing")

@@ -4,6 +4,7 @@ import WaktuKuCore
 
 struct DashboardView: View {
     @EnvironmentObject private var tracker: Tracker
+    @Environment(\.openWindow) private var openWindow
     @ViewState private var period = Period.day
     @ViewState private var date = Date()
     @ViewState private var followsNow = true
@@ -80,7 +81,17 @@ struct DashboardView: View {
     }
 
     private var actions: AssignActions {
-        AssignActions(assign: assign, newProject: nameNewProject, remember: { pageToRemember = $0 })
+        AssignActions(
+            assign: assign, newProject: nameNewProject, remember: { pageToRemember = $0 }, doNotRecord: doNotRecord
+        )
+    }
+
+    /// Opens the list as well, to show what happened and how to undo it.
+    private func doNotRecord(_ bundleID: String) {
+        attempt {
+            try tracker.saveExclusions(tracker.exclusions.adding(Exclusions(apps: [bundleID])))
+            openWindow(id: ExclusionsView.windowID)
+        }
     }
 
     private func assign(_ assignment: Assignment, to project: Project.ID?) {
@@ -254,6 +265,8 @@ private struct AssignActions {
     let assign: (Assignment, Project.ID?) -> Void
     let newProject: (Assignment) -> Void
     let remember: (PageToRemember) -> Void
+    /// Takes a bundle ID.
+    let doNotRecord: (String) -> Void
 }
 
 /// Which project the time of each page went to.
@@ -382,6 +395,9 @@ private struct AppRow: View {
         }
         Divider()
         Button("New Project…") { actions.newProject(.app(app.bundleID)) }
+        if !tracker.exclusions.apps.contains(app.bundleID) {
+            Button("Do Not Record This App") { actions.doNotRecord(app.bundleID) }
+        }
     }
 
     @ViewBuilder
