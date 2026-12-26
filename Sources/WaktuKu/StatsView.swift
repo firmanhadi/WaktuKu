@@ -1,5 +1,7 @@
+import AppKit
 import Charts
 import SwiftUI
+import UniformTypeIdentifiers
 import WaktuKuCore
 
 struct StatsView: View {
@@ -11,7 +13,11 @@ struct StatsView: View {
     @ViewState private var colors = ProjectColors()
     @ViewState private var isChoosingRange = false
     @ViewState private var isLoading = false
+    @ViewState private var isExporting = false
+    /// Titles are private, and exported files are often shared.
+    @ViewState private var exportsTitles = false
     @ViewState private var errorMessage: String?
+    @ViewState private var exportError: String?
 
     private struct Query: Equatable {
         var range: StatsRange
@@ -24,7 +30,7 @@ struct StatsView: View {
         VStack(alignment: .leading, spacing: 16) {
             controls
             filters
-            if let errorMessage {
+            if let errorMessage = errorMessage ?? exportError {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
             }
             if let stats {
@@ -63,7 +69,7 @@ struct StatsView: View {
             Button { range = range.shifted(by: 1) } label: { Image(systemName: "chevron.right") }
                 .accessibilityLabel("Next dates")
                 .disabled(range.interval.end > Date())
-            if isLoading { ProgressView().controlSize(.small) }
+            if isLoading || isExporting { ProgressView().controlSize(.small) }
             Spacer()
             Text(dates).font(.headline)
         }
@@ -102,6 +108,42 @@ struct StatsView: View {
             }
             .fixedSize()
             Spacer()
+            Menu("Export") {
+                Button("Excel Workbook…") { export(.excel) }
+                Button("CSV File…") { export(.csv) }
+                Divider()
+                Toggle("Include Window Titles", isOn: $exportsTitles)
+            }
+            .fixedSize()
+            .disabled(isExporting)
+        }
+    }
+
+    private func export(_ format: Export.Format) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: format.rawValue) ?? .data]
+        let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day()
+        let days = [range.interval.start, range.lastDay()].map { $0.formatted(day) }
+        panel.nameFieldStringValue = "WaktuKu " + (days[0] == days[1] ? days[0] : "\(days[0]) to \(days[1])")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let (interval, filter, titles) = (range.interval, filter, exportsTitles)
+        isExporting = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                Result {
+                    let store = try ActivityStore(path: Tracker.databaseURL().path)
+                    try Export(store: store, interval: interval, filter: filter, includesTitles: titles)
+                        .data(as: format).write(to: url, options: .atomic)
+                }
+            }.value
+            isExporting = false
+            switch result {
+            case .success:
+                exportError = nil
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            case .failure(let error): exportError = "Export: \(error.localizedDescription)"
+            }
         }
     }
 

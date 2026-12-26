@@ -11,6 +11,7 @@ WaktuKu is an independent project and is not affiliated with Timing or its maker
 - Counts **machine time** separately: an app that keeps processing or downloading while you are away
 - Shows a day by hour and a week by day, with a breakdown per app and window title
 - Shows stats for any dates, devices or search words: time per project, average weekday and hour, productivity, and your most used apps
+- Exports to Excel or CSV
 - Sorts time into projects by app and by keywords
 - Restores and combines your history on several Macs through a private GitHub repository (optional)
 - Lets you add time by hand, such as lectures and meetings
@@ -98,6 +99,12 @@ Choose **Do Not Record…** in the menu to list apps and keywords that WaktuKu s
 - It is synced to your other Macs, but the Windows recorder does not use it.
 
 **Private browser windows:** their time counts, but the title is not stored. WaktuKu recognizes them by the end of the title, such as "(Private)" or "(Incognito)", so this needs a browser in English. Safari, Arc and Dia don't show it in the title. If older titles from private windows are in your history, the same window can remove them.
+
+**Export** saves what the page shows, for the same dates, search and devices:
+
+- **Excel Workbook…** has three sheets: hours per project, hours per project and day, and details by app and added time.
+- **CSV File…** has only the details. If Excel shows everything in one column, use the workbook instead.
+- Window titles are left out, unless you turn on **Include Window Titles** in the same menu. The names of added time are always included. Exported files are not encrypted.
 
 ## Machine time
 

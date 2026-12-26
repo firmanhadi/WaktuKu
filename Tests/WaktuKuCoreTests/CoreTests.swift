@@ -765,3 +765,72 @@ private func shown(_ store: ActivityStore) throws -> Set<String> {
     away.leave(at: time(1201))
     #expect(comeBack(1240) == period(1201, 1240))
 }
+
+@Test func exportHasTheSameTimeAsStats() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Jakarta")!
+    let midnight = calendar.date(from: DateComponents(year: 2026, month: 12, day: 2))!
+    let range = StatsRange(from: midnight.addingTimeInterval(-3600), through: midnight, calendar: calendar).interval
+    let store = try ActivityStore(path: ":memory:")
+    let life = Project(name: "My \"Life\"")
+    try store.saveProjects([life, Project(name: "R&D", keywords: ["sum"], parentID: life.id)])
+    func add(_ title: String, _ start: Double, _ end: Double, _ kind: Kind = .active) throws {
+        _ = try store.insert(
+            Activity(bundleID: "editor", appName: "Editor", title: title), kind,
+            from: midnight.addingTimeInterval(start), to: midnight.addingTimeInterval(end)
+        )
+    }
+    // Across midnight, a title that looks like a formula, and one with characters that need care.
+    try add("=SUM(A1)", -1800, 5400)
+    try add("<é, \"x\"\u{1}>\n", 5400, 7200)
+    try add("=SUM(A1)", 7200, 9000, .machine)
+    try add("Outside", 86400, 90000)
+    try store.saveEntry(
+        TimeEntry(start: midnight.addingTimeInterval(36000), end: midnight.addingTimeInterval(39600), name: "Lecture"),
+        now: midnight.addingTimeInterval(100_000)
+    )
+
+    func csv(_ filter: StatsFilter = StatsFilter(), titles: Bool) throws -> [String] {
+        let export = try Export(store: store, interval: range, filter: filter, includesTitles: titles, calendar: calendar)
+        return String(decoding: try export.data(as: .csv), as: UTF8.self).components(separatedBy: "\r\n")
+    }
+    let rows = try csv(titles: true)
+    #expect(rows.first == #"\#u{FEFF}"Date","Project","App","Activity","Active hours","Machine hours""#)
+    #expect(rows.dropFirst().dropLast() == [
+        #"2026-12-01,"My ""Life"" › R&D","Editor","'=SUM(A1)",0.5000,0.0000"#,
+        #"2026-12-02,"My ""Life"" › R&D","Editor","'=SUM(A1)",1.5000,0.5000"#,
+        #"2026-12-02,"Unassigned","Manual entry","Lecture",1.0000,0.0000"#,
+        "2026-12-02,\"Unassigned\",\"Editor\",\"<é, \"\"x\"\"\u{1}>\n\",0.5000,0.0000",
+    ])
+    let withoutTitles = try csv(titles: false).joined()
+    #expect(withoutTitles.contains("Lecture") && !withoutTitles.contains("SUM"))
+    // With the header and the end of the last line.
+    #expect(try csv(StatsFilter(search: "r&d"), titles: false).count == 4)
+    #expect(try csv(StatsFilter(devices: ["Manual entry"]), titles: false).count == 3)
+    #expect(try Stats(store: store, interval: range, calendar: calendar).total == 3.5 * 3600)
+
+    // macOS's own unzip checks the archive, and Foundation the XML in it.
+    let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).xlsx")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Export(store: store, interval: range, includesTitles: true, calendar: calendar).data(as: .excel).write(to: file)
+    func unzip(_ arguments: String...) throws -> (status: Int32, output: Data) {
+        let (process, pipe) = (Process(), Pipe())
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        process.arguments = arguments
+        process.standardOutput = pipe
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, output)
+    }
+    #expect(try unzip("-tq", file.path).status == 0)
+    for part in [#"\[Content_Types].xml"#, "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/styles.xml"] {
+        #expect(XMLParser(data: try unzip("-p", file.path, part).output).parse())
+    }
+    let sheets = try (1...3).map { try unzip("-p", file.path, "xl/worksheets/sheet\($0).xml").output }
+    for sheet in sheets { #expect(XMLParser(data: sheet).parse()) }
+    let totals = String(decoding: sheets[0], as: UTF8.self)
+    #expect(totals.contains(#"Total</t></is></c><c s="3"><v>3.5</v></c><c s="3"><v>0.5</v></c>"#))
+    // 2 December 2026.
+    #expect(String(decoding: sheets[1], as: UTF8.self).contains("<v>46358</v>"))
+}

@@ -11,6 +11,14 @@ public struct StatsFilter: Equatable, Sendable {
         self.search = search
         self.devices = devices
     }
+
+    var words: [Substring] { ProjectClassifier.fold(search).split(whereSeparator: \.isWhitespace) }
+
+    static func matches(_ words: [Substring], _ usage: Usage, project: String?) -> Bool {
+        if words.isEmpty { return true }
+        let text = ProjectClassifier.fold("\(usage.appName)\n\(usage.title)\n\(project ?? "")\n\(usage.entry)")
+        return words.allSatisfy { text.contains($0) }
+    }
 }
 
 /// Where time went in a longer range. Everything except the machine totals is active time.
@@ -132,7 +140,7 @@ public struct Stats: Equatable, Sendable {
         let classifier = ProjectClassifier(projects: projects)
         let unassigned = projects.count
         let ratings = projects.map(\.productivity) + [0]
-        let words = ProjectClassifier.fold(filter.search).split(whereSeparator: \.isWhitespace)
+        let words = filter.words
         let macNames = try store.deviceNames()
         var devices: Set<String> = []
         // Nil when the search does not match.
@@ -146,8 +154,7 @@ public struct Stats: Equatable, Sendable {
 
         // Oldest first, so the search for the first hour never has to go back.
         try store.forEachSegment(in: interval) { row in
-            let device = !row.source.isEmpty ? row.source : macNames[row.device]
-                ?? (row.device.hasSuffix("-timing") ? "Timing" : row.device.isEmpty ? "This Mac" : "Another Mac")
+            let device = row.deviceName(macNames)
             devices.insert(device)
             guard filter.devices.isEmpty || filter.devices.contains(device) else { return }
 
@@ -159,15 +166,10 @@ public struct Stats: Equatable, Sendable {
                 guard let known else { return }
                 owner = known
             } else {
-                var usage = Usage(
-                    bundleID: key.bundleID, appName: key.appName, title: key.title, seconds: 0,
-                    importedProject: UUID(uuidString: key.project), entry: key.entry
-                )
+                var usage = row.usage
                 let project = classifier.position(of: usage)
                 if !words.isEmpty {
-                    let name = project.map { projects[$0].name } ?? ""
-                    let text = ProjectClassifier.fold("\(key.appName)\n\(key.title)\n\(name)\n\(key.entry)")
-                    guard words.allSatisfy({ text.contains($0) }) else {
+                    guard StatsFilter.matches(words, usage, project: project.map { projects[$0].name }) else {
                         owners.updateValue(nil, forKey: key)
                         return
                     }
@@ -271,6 +273,20 @@ extension ActivityStore {
         var device: String
         var source: String
         var entry: String
+
+        func deviceName(_ macNames: [String: String]) -> String {
+            if !source.isEmpty { return source }
+            return macNames[device]
+                ?? (device.hasSuffix("-timing") ? "Timing" : device.isEmpty ? "This Mac" : "Another Mac")
+        }
+
+        /// Without its time.
+        var usage: Usage {
+            Usage(
+                bundleID: bundleID, appName: appName, title: title, seconds: 0,
+                importedProject: UUID(uuidString: project), entry: entry
+            )
+        }
     }
 
     /// Oldest first, without keeping all of them in memory.
