@@ -5,9 +5,11 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set before the app finishes launching.
     static var tracker: Tracker?
+    private(set) static var shared: AppDelegate?
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.shared = self
         let key = "hasSeenWelcome"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
@@ -20,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return hasVisibleWindows
     }
 
-    private func showWelcome() {
+    func showWelcome() {
         guard let tracker = Self.tracker else { return }
         if window == nil {
             let view = WelcomeView { [weak self] in self?.window?.close() }

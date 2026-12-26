@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WaktuKu Help</title>
+<meta name="description" content="How to install and use WaktuKu, a small, private time tracker for the macOS menu bar.">
+<link rel="icon" href="images/icon.png">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#15202b,#e8edf2);--soft:light-dark(#566472,#a3b0bd);--line:light-dark(#d9e0e7,#2b343d);--link:light-dark(#1558b0,#7db8ff);--fill:light-dark(#f1f5f9,#1a2129)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+a{color:var(--link)}
+a:focus-visible,summary:focus-visible{outline:3px solid #e87a3e;outline-offset:3px;border-radius:4px}
+img{display:block;max-width:100%;height:auto}
+header{background:linear-gradient(#2f82dc,#1858b2);color:#fff;padding:clamp(28px,5vw,64px) 5vw 0;overflow:hidden}
+.top{max-width:1120px;margin:auto;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,5vw,64px);align-items:center}
+.top>div:first-child{padding-bottom:clamp(28px,5vw,64px)}
+h1{font-size:clamp(40px,6vw,60px);line-height:1.05;letter-spacing:-.02em;margin:18px 0 14px}
+header p{margin:0 0 22px;font-size:19px;line-height:1.5}
+header small{display:block;margin-top:14px;font-size:14px}
+.button{display:inline-block;background:#fff;color:#114a99;font-weight:600;text-decoration:none;padding:12px 22px;border-radius:10px}
+.shot{align-self:end;background:#fff;border-radius:12px 12px 0 0;overflow:hidden;box-shadow:0 18px 50px #0a2a5a80;height:clamp(230px,34vw,430px)}
+.shot img{width:100%}
+.page{max-width:calc(1120px + 10vw);margin:auto;padding:0 5vw;display:grid;grid-template-columns:190px minmax(0,720px);gap:64px}
+nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:52px 0 24px;font-size:15px}
+nav a{display:block;padding:6px 0;color:var(--soft);text-decoration:none}
+nav a:hover{color:var(--link);text-decoration:underline}
+main{padding:24px 0 72px}
+h2{font-size:30px;line-height:1.15;letter-spacing:-.01em;margin:56px 0 14px}
+section:first-child h2{margin-top:28px}
+h3{font-size:19px;margin:30px 0 6px}
+p,ul,ol{margin:0 0 16px}
+li{margin-bottom:7px}
+ul,ol{padding-left:24px}
+figure{margin:24px 0}
+figure img{border:1px solid var(--line);border-radius:12px}
+figcaption{font-size:14px;color:var(--soft);margin-top:8px}
+code{font:.88em ui-monospace,Menlo,monospace;background:var(--fill);padding:2px 5px;border-radius:5px;overflow-wrap:anywhere}
+.note{background:var(--fill);border-radius:12px;padding:16px 20px}
+details{border-top:1px solid var(--line);padding:13px 0}
+details:last-of-type{border-bottom:1px solid var(--line)}
+summary{font-weight:600;cursor:pointer}
+details p{margin:10px 0 4px}
+footer{border-top:1px solid var(--line);padding:26px 5vw 40px;font-size:14px;color:var(--soft);text-align:center}
+@media(max-width:860px){
+.top{grid-template-columns:minmax(0,1fr);gap:0}
+.top>div:first-child{padding-bottom:28px}
+.shot{height:auto;max-height:380px}
+.page{display:block}
+nav{position:static;display:flex;gap:20px;overflow-x:auto;padding:14px 0;border-bottom:1px solid var(--line)}
+nav a{flex:none;padding:10px 0}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div>
+      <img src="images/icon.png" width="84" height="84" alt="" style="margin-left:-8px">
+      <h1>WaktuKu</h1>
+      <p>A small, private time tracker for the macOS menu bar. It records which app and window you use, so you can see where your day went.</p>
+      <a class="button" href="https://github.com/firmanhadi/WaktuKu/releases/latest">Download for Mac</a>
+      <small>Free and open source. macOS 14 or later, Apple and Intel chips.</small>
+    </div>
+    <div class="shot"><img src="images/dashboard.png" width="1720" height="1240" alt="The dashboard: a chart of the day by hour, a list of apps with their times, and projects to drag them to"></div>
+  </div>
+</header>
+
+<div class="page">
+<nav aria-label="Topics">
+  <a href="#install">Install</a>
+  <a href="#menu">The menu</a>
+  <a href="#projects">Projects</a>
+  <a href="#stats">Stats</a>
+  <a href="#export">Export</a>
+  <a href="#add-time">Add time</a>
+  <a href="#do-not-record">Do not record</a>
+  <a href="#machine-time">Machine time</a>
+  <a href="#sync">Several Macs</a>
+  <a href="#timing">Import from Timing</a>
+  <a href="#data">Your data</a>
+  <a href="#problems">Problems</a>
+</nav>
+
+<main>
+<section id="install">
+<h2>Install</h2>
+<ol>
+  <li><a href="https://github.com/firmanhadi/WaktuKu/releases/latest">Download</a> the <code>.dmg</code> file, open it, and drag WaktuKu onto the Applications folder.</li>
+  <li>Open WaktuKu from Applications. macOS blocks it the first time, because the app is not registered with Apple. Click <b>Done</b>, not <b>Move to Trash</b>.</li>
+  <li>Open <b>System Settings &gt; Privacy &amp; Security</b>, scroll down, and click <b>Open Anyway</b> next to the message about WaktuKu.</li>
+  <li>In the welcome window, choose <b>Allow Access</b> and turn on WaktuKu in the list. It needs this to record window titles. App times work without it.</li>
+</ol>
+<p>From then on, use the clock icon in the menu bar at the top of the screen.</p>
+<h3>Update</h3>
+<p>Choose <b>Help &gt; Look for a New Version</b> in the menu. WaktuKu never checks by itself. Quit WaktuKu, then install the new version in the same way. Your history and projects are kept.</p>
+</section>
+
+<section id="menu">
+<h2>The menu</h2>
+<figure>
+  <img src="images/menu.png" width="320" height="472" alt="The WaktuKu menu with today's time, the most used apps, settings and buttons">
+  <figcaption>All pictures on this page show made-up data.</figcaption>
+</figure>
+<ul>
+  <li><b>Pause</b> stops recording until you resume it.</li>
+  <li><b>Idle after</b> sets how long you can go without touching the mouse or keyboard before time stops counting. Sleep and a locked screen never count.</li>
+  <li><b>Ask what I did</b> opens a small window when you come back after 15, 30 or 60 minutes, to <a href="#add-time">add that time</a>. It is off by default.</li>
+  <li><b>Open Dashboard</b> shows a day by hour or a week by day, with your apps, projects and added time.</li>
+</ul>
+</section>
+
+<section id="projects">
+<h2>Projects</h2>
+<p>To put an app in a project, drag it from the <b>Apps</b> list in the dashboard onto the project, or click <b>Assign</b> in its row. Rules also sort the time you have already recorded. Anything that matches no project is listed under <b>Unassigned</b>.</p>
+<h3>Assign pages in a browser</h3>
+<p>You probably use a browser for several projects, so assign its pages instead. Open the browser in the <b>Apps</b> list, then drag a page to a project or click <b>Assign</b> in its row. Use the checkboxes to assign several at once.</p>
+<ul>
+  <li><b>Only this page</b> covers this title in every app.</li>
+  <li><b>Remember by Keyword…</b> sorts similar pages too, also in the future. Keep only the words they have in common, and choose the project. The keyword can count in this app only, or in all apps.</li>
+  <li><b>Everything with “…”</b> adds the name at the end of the title, such as “YouTube”, as a keyword.</li>
+</ul>
+<p>Counters such as “(3)” at the start of a title and the browser’s name at the end are ignored. If the rest of the title changes, WaktuKu sees another page. Use a keyword for that.</p>
+<h3>Keywords</h3>
+<p>Click <b>Edit Projects…</b> and enter words, one per line, that appear in the app name or window title.</p>
+<ul>
+  <li>Upper and lower case and accents don’t matter.</li>
+  <li>A keyword matches words that start with it: <code>paper</code> finds “Papers” and “paper2”, but not “newspaper”.</li>
+  <li>Keywords of up to 3 characters must match a whole word: <code>TA</code> does not find “table”.</li>
+</ul>
+<h3>When several rules match</h3>
+<ol>
+  <li>An assigned page wins.</li>
+  <li>Then a keyword for that one app.</li>
+  <li>Then a keyword for all apps.</li>
+  <li>Then the app’s own project.</li>
+</ol>
+<p>When keywords from several projects match, the project highest in the list gets the time. If a project inside it matches too, that one gets it.</p>
+<h3>Projects inside projects, and productivity</h3>
+<p>In <b>Edit Projects…</b> you can put a project inside another one. Its time then also counts for the project around it. <b>Productivity</b> goes from 0% (very unproductive) through 50% (neutral) to 100% (very productive), and does not carry over to the projects inside.</p>
+</section>
+
+<section id="stats">
+<h2>Stats</h2>
+<figure>
+  <img src="images/stats.png" width="1720" height="1520" alt="The Stats page with time per project, averages and productivity for the chosen dates">
+</figure>
+<p>The <b>Stats</b> tab covers any dates: choose a preset such as <b>Past 30 Days</b>, or pick the first and last day.</p>
+<ul>
+  <li><b>Search</b> finds apps, window titles, projects and added time that contain every word you type. All numbers then cover only what was found.</li>
+  <li><b>Devices</b> limits everything to one or more devices.</li>
+  <li><b>Productivity</b> is the average rating of your projects, weighted by time. Unassigned time counts as neutral.</li>
+  <li>Averages count every day that has begun, also days without activity.</li>
+  <li>The eight largest projects have their own color in the chart. The rest are shown together as <b>Other projects</b>.</li>
+</ul>
+</section>
+
+<section id="export">
+<h2>Export</h2>
+<p><b>Export</b> on the <b>Stats</b> tab saves what the page shows, for the same dates, search and devices.</p>
+<ul>
+  <li><b>Excel Workbook…</b> has three sheets: hours per project, hours per project and day, and details by app and added time.</li>
+  <li><b>CSV File…</b> has only the details.</li>
+</ul>
+<p>Window titles are left out, unless you turn on <b>Include Window Titles</b> in the same menu. The names of added time are always included, so check them before you share a file. Exported files are not encrypted.</p>
+</section>
+
+<section id="add-time">
+<h2>Add time</h2>
+<figure>
+  <img src="images/add-time.png" width="440" height="279" alt="The Add Time window with a name, project, start and end">
+</figure>
+<p>Choose <b>Add Time…</b> in the menu or the dashboard to add a lecture, a meeting or field work. <b>Fill a Gap</b> lists the parts of that day, from 10 minutes, without any activity.</p>
+<ul>
+  <li>Nothing is counted twice. Time recorded in between moves to the project you choose, or stays in its own with <b>Automatic</b>.</li>
+  <li><b>Added Time</b> in the dashboard lists your entries, to change or delete them. Deleting one brings back what was there before.</li>
+  <li>An entry can be up to 24 hours long, has to be in the past, and cannot overlap with another one.</li>
+</ul>
+<p><b>Ask what I did</b> opens this window by itself when you come back. It does not ask overnight or while paused, and does not take the keyboard from the app you are in.</p>
+</section>
+
+<section id="do-not-record">
+<h2>Do not record</h2>
+<p>Choose <b>Do Not Record…</b> in the menu to list apps and keywords that WaktuKu skips. Their time is not counted at all. To skip an app you see in the dashboard, click <b>Assign</b> in its row and choose <b>Do Not Record This App</b>.</p>
+<ul>
+  <li>Keywords work as in projects, so <code>internet banking</code> skips every page with that in its title.</li>
+  <li>The list applies from now on. Time already recorded stays.</li>
+</ul>
+<h3>Private browser windows</h3>
+<p>Their time counts, but the title is not stored. WaktuKu recognizes them by the end of the title, such as “(Private)” or “(Incognito)”, so this needs a browser in English. If older titles from private windows are in your history, the same window can remove them.</p>
+<p class="note"><b>Safari, Arc and Dia</b> don’t show in the title that a window is private, so WaktuKu records those titles. Use <b>Pause</b>, or skip the whole app.</p>
+</section>
+
+<section id="machine-time">
+<h2>Machine time</h2>
+<p>Sometimes the Mac works while you are away. WaktuKu keeps watching the app you left in front, and counts machine time while that app, or a program it started, does one of these:</p>
+<ul>
+  <li>uses at least half a CPU core</li>
+  <li>asks macOS not to sleep, as many apps do for downloads and long tasks</li>
+</ul>
+<p>Machine time is never added to your active time, and it stops when the Mac sleeps. WaktuKu does not keep the Mac awake. For a long job in Terminal, use <code>caffeinate -i</code>, for example <code>caffeinate -i python process.py</code>.</p>
+<p>Not detected: jobs in other apps than the one in front, jobs that run outside the app that started them (such as in Docker or tmux), and downloads in apps that don’t ask macOS to stay awake.</p>
+</section>
+
+<section id="sync">
+<h2>Several Macs</h2>
+<p>Sync is optional. It keeps an encrypted copy of your history and projects in your own private GitHub repository, and restores it on other Macs.</p>
+<ol>
+  <li>Create an empty <b>private</b> repository on GitHub, for example <code>yourname/WaktuKu-data</code>.</li>
+  <li>On the Mac, install git by entering <code>xcode-select --install</code> in Terminal. Then install the <a href="https://cli.github.com">GitHub CLI</a> and sign in with <code>gh auth login</code>. Without it, git’s own GitHub sign-in is used.</li>
+  <li>In the WaktuKu menu, choose <b>Set Up GitHub Sync…</b>, enter the repository, and choose a passphrase.</li>
+</ol>
+<p>On another Mac, do steps 2 and 3 with the same repository and passphrase. Its history appears after the first sync.</p>
+<p class="note"><b>Keep the passphrase safe.</b> There is no way to recover a forgotten one.</p>
+<ul>
+  <li>WaktuKu syncs when it starts and every 30 minutes. Before you switch to another Mac, choose <b>Sync Now</b>.</li>
+  <li>Time from all Macs is added together. If you change projects or an entry on two Macs, the newest change wins.</li>
+  <li>Update WaktuKu on all your Macs: versions before 0.3.0 don’t show added time and ignore the Do Not Record list.</li>
+  <li>Files are encrypted with AES-256-GCM before upload. GitHub can still see which days have data for each Mac, roughly how much, and when it was synced.</li>
+</ul>
+<p>There is also a <a href="https://github.com/firmanhadi/WaktuKu/tree/main/windows">small recorder for Windows</a> that syncs to the same repository. Its time appears in WaktuKu on the Mac. It does not use the Do Not Record list.</p>
+</section>
+
+<section id="timing">
+<h2>Import from Timing</h2>
+<p>If <a href="https://timingapp.com">Timing</a> is installed, the menu offers <b>Import from Timing…</b>. It reads Timing’s local database and never changes it. Import on one Mac only, because that database already contains your other synced devices.</p>
+<ul>
+  <li><b>Imported:</b> apps, window titles, times, device names, and projects with their groups and productivity ratings, up to the moment WaktuKu began recording on this Mac.</li>
+  <li><b>Past activities</b> keep the project they had in Timing.</li>
+  <li><b>Manual time entries</b> move the time they cover to their own project. Hours in which nothing was recorded are added as <b>Manual entry</b>. They cannot be changed in WaktuKu.</li>
+  <li><b>Apps</b> that spent at least 80% of the last year in one project are assigned to it, unless you already assigned them.</li>
+  <li><b>Not imported:</b> website addresses, file paths, and Timing’s rules.</li>
+</ul>
+</section>
+
+<section id="data">
+<h2>Your data</h2>
+<p>Everything stays on your Mac, in <code>~/Library/Application Support/WaktuKu</code>, unless you turn on sync. The history there is not encrypted, and window titles can contain private information, such as email subjects. Use <b>Pause</b> or <a href="#do-not-record">Do Not Record</a> when you don’t want them recorded.</p>
+<p><b>To erase all history,</b> quit WaktuKu and delete that folder. This does not erase the copy on GitHub: older encrypted versions stay in the repository’s history. To remove those too, delete the GitHub repository.</p>
+</section>
+
+<section id="problems">
+<h2>Problems</h2>
+<details><summary>I can’t find WaktuKu after opening it</summary><p>It has no icon in the Dock. Look for the clock in the menu bar at the top of the screen, or open WaktuKu from Applications again to see the welcome window.</p></details>
+<details><summary>Window titles are missing</summary><p>Open <b>System Settings &gt; Privacy &amp; Security &gt; Accessibility</b> and turn on WaktuKu. If it is already on, remove it from the list and allow it again. Titles of private browser windows are left out on purpose.</p></details>
+<details><summary>A video or a long read is missing</summary><p>Without touching the mouse or keyboard, you count as idle after 5 minutes. Choose a longer time under <b>Idle after</b>, or add the time with <b>Add Time…</b>.</p></details>
+<details><summary>Excel shows the whole CSV file in one column</summary><p>This depends on the region settings of your Mac. Use <b>Excel Workbook…</b> instead.</p></details>
+<details><summary>I see page titles, but no website addresses</summary><p>WaktuKu only records window titles, not addresses.</p></details>
+<details><summary>Something else</summary><p><a href="https://github.com/firmanhadi/WaktuKu/issues">Describe it on GitHub</a>. That page is public, so leave out private window titles.</p></details>
+</section>
+</main>
+</div>
+
+<footer>
+<a href="https://github.com/firmanhadi/WaktuKu">Source code</a> under the MIT License. WaktuKu is an independent project and is not affiliated with Timing or its makers.
+</footer>
+</body>
+</html>

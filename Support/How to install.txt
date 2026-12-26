@@ -20,6 +20,8 @@ You need macOS 14 or later.
 From then on, use the clock icon in the menu bar at the top of the screen.
 Can't find it? Open WaktuKu from Applications again to see the welcome window.
 
+Help: https://firmanhadi.github.io/WaktuKu/
+
 
 UPDATE
 

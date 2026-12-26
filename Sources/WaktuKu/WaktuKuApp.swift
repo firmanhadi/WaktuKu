@@ -103,9 +103,14 @@ private struct MenuView: View {
                 set: { tracker.setLaunchesAtLogin($0) }
             ))
 
-            Button("Do Not Record…") {
-                openWindow(id: ExclusionsView.windowID)
-                NSApp.activate()
+            HStack {
+                Button("Add Time…") {
+                    EntryWindow.show(tracker.newEntry(on: Date()), for: .add, tracker: tracker)
+                }
+                Button("Do Not Record…") {
+                    openWindow(id: ExclusionsView.windowID)
+                    NSApp.activate()
+                }
             }
             if sync.canImportTiming {
                 Button(sync.timingImport == .outdated ? "Update Timing Import…" : "Import from Timing…") {
@@ -126,15 +131,49 @@ private struct MenuView: View {
                     openWindow(id: "dashboard")
                     NSApp.activate()
                 }
-                Button("Add Time…") {
-                    EntryWindow.show(tracker.newEntry(on: Date()), for: .add, tracker: tracker)
-                }
                 Spacer()
+                HelpMenu()
                 Button("Quit") { NSApp.terminate(nil) }
             }
         }
         .padding()
-        .frame(width: 300)
+        .frame(width: 320)
+    }
+}
+
+private struct HelpMenu: View {
+    private static let page = URL(string: "https://github.com/firmanhadi/WaktuKu")!
+
+    var body: some View {
+        Menu("Help") {
+            Button("WaktuKu Help") { NSWorkspace.shared.open(URL(string: "https://firmanhadi.github.io/WaktuKu/")!) }
+            Button("Show Welcome Window") { AppDelegate.shared?.showWelcome() }
+            Button("Look for a New Version") { NSWorkspace.shared.open(Self.page.appending(path: "releases/latest")) }
+            Divider()
+            Button("About WaktuKu") { showAbout() }
+        }
+        .fixedSize()
+    }
+
+    private func showAbout() {
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let font: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: style,
+        ]
+        let credits = NSMutableAttributedString(
+            string: "A small, private time tracker. Free and open source, under the MIT License.\n\n", attributes: font
+        )
+        credits.append(NSAttributedString(
+            string: "github.com/firmanhadi/WaktuKu", attributes: font.merging([.link: Self.page]) { $1 }
+        ))
+        credits.append(NSAttributedString(
+            string: "\n\nWaktuKu is an independent project and is not affiliated with Timing or its makers.",
+            attributes: font
+        ))
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
     }
 }
 
