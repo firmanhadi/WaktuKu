@@ -32,11 +32,6 @@ struct WaktuKuApp: App {
         }
         .defaultSize(width: 900, height: 760)
 
-        Window("Manual Time", id: EntryWindow.id) {
-            EntryWindow().environmentObject(tracker)
-        }
-        .windowResizability(.contentSize)
-
         Window("Do Not Record", id: ExclusionsView.windowID) {
             ExclusionsView().environmentObject(tracker)
         }
@@ -98,6 +93,11 @@ private struct MenuView: View {
             Picker("Idle after", selection: $tracker.idleMinutes) {
                 ForEach(Tracker.idleChoices, id: \.self) { Text("\($0) minutes").tag($0) }
             }
+            Picker("Ask what I did", selection: $tracker.questionMinutes) {
+                ForEach(Tracker.questionChoices, id: \.self) {
+                    Text($0 == 0 ? "Never" : "After \($0) minutes away").tag($0)
+                }
+            }
             Toggle("Launch at login", isOn: Binding(
                 get: { tracker.launchesAtLogin },
                 set: { tracker.setLaunchesAtLogin($0) }
@@ -127,9 +127,7 @@ private struct MenuView: View {
                     NSApp.activate()
                 }
                 Button("Add Time…") {
-                    tracker.draftEntry(on: Date())
-                    openWindow(id: EntryWindow.id)
-                    NSApp.activate()
+                    EntryWindow.show(tracker.newEntry(on: Date()), for: .add, tracker: tracker)
                 }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }

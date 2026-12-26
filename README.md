@@ -85,6 +85,7 @@ Choose **Add Time…** in the menu or the dashboard to add a lecture, a meeting 
 - Time WaktuKu recorded in between is not counted twice. It moves to the project you choose, or stays in its own with **Automatic**.
 - **Added Time** in the dashboard lists your entries for the day or week, to change or delete them. Deleting one brings back what was there before.
 - An entry can be up to 24 hours long, has to be in the past, and cannot overlap with another one.
+- **Ask what I did** in the menu opens this window by itself when you come back after 15, 30 or 60 minutes. It is off by default, does not ask overnight or while paused, and does not take the keyboard from the app you are in.
 - Entries are synced to your other Macs. If you change one on two Macs, the newest change wins.
 - Manual entries imported from Timing are part of the history, and cannot be changed here.
 

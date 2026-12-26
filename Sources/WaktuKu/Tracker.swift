@@ -6,6 +6,8 @@ import WaktuKuCore
 @MainActor
 final class Tracker: ObservableObject {
     static let idleChoices = [3, 5, 10, 15]
+    /// In minutes. 0 is never.
+    static let questionChoices = [0, 15, 30, 60]
     private static let interval: TimeInterval = 5
 
     @Published private(set) var revision = 0
@@ -14,16 +16,22 @@ final class Tracker: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var projects: [Project] = []
     @Published private(set) var exclusions = Exclusions()
-    /// What the entry window shows.
-    @Published var entryDraft: EntryDraft?
     @Published private(set) var launchesAtLogin = SMAppService.mainApp.status == .enabled
 
     @Published var isPaused = false {
-        didSet { isPaused ? interrupt() : tick() }
+        didSet {
+            away = AwayPeriod()
+            isPaused ? interrupt() : tick()
+        }
     }
 
     @Published var idleMinutes: Int {
         didSet { UserDefaults.standard.set(idleMinutes, forKey: "idleMinutes") }
+    }
+
+    /// Asks what the user did after they were away for this long.
+    @Published var questionMinutes: Int {
+        didSet { UserDefaults.standard.set(questionMinutes, forKey: "questionMinutes") }
     }
 
     private enum Suspension { case sleep, otherUser }
@@ -40,10 +48,12 @@ final class Tracker: ObservableObject {
     private var front: (activity: Activity, pid: pid_t)?
     private let load = ProcessLoad()
     private var busyPeriod = BusyPeriod()
+    private var away = AwayPeriod()
 
     init() {
         let saved = UserDefaults.standard.integer(forKey: "idleMinutes")
         idleMinutes = Self.idleChoices.contains(saved) ? saved : 5
+        questionMinutes = UserDefaults.standard.integer(forKey: "questionMinutes")
 
         do {
             let store = try ActivityStore(path: try Self.databaseURL().path)
@@ -141,14 +151,24 @@ final class Tracker: ObservableObject {
         Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded(.down) * 60)
     }
 
-    /// Prepares a new entry, for the last gap of that day if there is one.
-    func draftEntry(on date: Date) {
+    /// A new entry for the last gap of that day, if there is one.
+    func newEntry(on date: Date) -> TimeEntry {
         let day = Period.day.interval(containing: date)
         let morning = DateInterval(start: day.start.addingTimeInterval(9 * 3600), duration: 3600)
         let lastHour = DateInterval(start: Self.wholeMinute(Date()).addingTimeInterval(-3600), duration: 3600)
         let interval = (try? gaps(on: date))?.last ?? (day.contains(Date()) ? lastHour : morning)
-        entryDraft = EntryDraft(entry: TimeEntry(start: interval.start, end: interval.end), isNew: true)
+        return TimeEntry(start: interval.start, end: interval.end)
     }
+
+    private func comeBack(at now: Date) {
+        let minimum = TimeInterval(questionMinutes * 60)
+        guard let interval = away.comeBack(at: now, minimum: minimum), questionMinutes > 0 else { return }
+        let entry = TimeEntry(start: Self.wholeMinute(interval.start), end: Self.wholeMinute(interval.end))
+        // After the current observation is stored.
+        Task { EntryWindow.show(entry, for: .question, tracker: self) }
+    }
+
+    func answerQuestion() { away.answer() }
 
     func privateTitleCount() throws -> Int { try store?.privateTitles().count ?? 0 }
 
@@ -215,8 +235,10 @@ final class Tracker: ObservableObject {
 
         switch presence {
         case .present(let activity, _):
+            comeBack(at: now)
             return .active(activity)
         case .away(let since):
+            away.leave(at: since)
             guard let front, let busySince else { return .away(since: since) }
             return .working(front.activity, awaySince: since, busySince: busySince)
         }
@@ -258,6 +280,7 @@ final class Tracker: ObservableObject {
     private func suspend(_ reason: Suspension, from start: Notification.Name, until end: Notification.Name) {
         on(start) {
             $0.interrupt()
+            if !$0.isPaused { $0.away.leave(at: Date()) }
             $0.suspensions.insert(reason)
         }
         on(end) {

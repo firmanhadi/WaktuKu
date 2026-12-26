@@ -1,44 +1,86 @@
+import AppKit
 import SwiftUI
 import WaktuKuCore
 
-/// An entry to add or change in the entry window.
-struct EntryDraft: Identifiable {
-    /// Differs each time the window is opened, so that it starts with new values.
-    let id = UUID()
-    var entry: TimeEntry
-    var isNew: Bool
-}
+/// The window to add or change an entry. It is opened from code, because it also has to appear by itself.
+@MainActor
+final class EntryWindow: NSObject, NSWindowDelegate {
+    enum Purpose {
+        case add, edit
+        /// The user was away during the entry.
+        case question
+    }
 
-struct EntryWindow: View {
-    static let id = "entry"
+    private static let shared = EntryWindow()
+    private var window: NSWindow?
+    private weak var tracker: Tracker?
+    private var purpose = Purpose.add
+    private var isEdited = false
 
-    @EnvironmentObject private var tracker: Tracker
+    static func show(_ entry: TimeEntry, for purpose: Purpose, tracker: Tracker) {
+        shared.show(entry, for: purpose, tracker)
+    }
 
-    var body: some View {
-        Group {
-            if let draft = tracker.entryDraft { EntryView(draft: draft).id(draft.id) }
+    private func show(_ entry: TimeEntry, for purpose: Purpose, _ tracker: Tracker) {
+        let isVisible = window?.isVisible ?? false
+        // A question must not replace what the user is writing.
+        if purpose == .question, isVisible, isEdited || self.purpose != .question { return }
+        self.tracker = tracker
+        self.purpose = purpose
+        isEdited = false
+
+        let view = EntryView(
+            entry: entry, purpose: purpose, onEdit: { [weak self] in self?.isEdited = true },
+            close: { [weak self] in self?.window?.close() }
+        )
+        let window = window ?? NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.contentViewController = NSHostingController(rootView: view.environmentObject(tracker))
+        window.title = purpose == .question ? "Welcome Back" : "Manual Time"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        // Stays in sight without taking the keyboard from the app the user came back to.
+        window.level = purpose == .question ? .floating : .normal
+        if !isVisible { window.center() }
+        self.window = window
+        if purpose == .question {
+            window.orderFrontRegardless()
+        } else {
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
         }
-        .onAppear {
-            if tracker.entryDraft == nil { tracker.draftEntry(on: Date()) }
-        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if purpose == .question { tracker?.answerQuestion() }
     }
 }
 
 struct EntryView: View {
     @EnvironmentObject private var tracker: Tracker
-    @Environment(\.dismiss) private var dismiss
-    private let isNew: Bool
+    private let purpose: EntryWindow.Purpose
+    private let onEdit: () -> Void
+    private let close: () -> Void
     @ViewState private var entry: TimeEntry
+    private let awayDuration: TimeInterval
     @ViewState private var isConfirmingDeletion = false
     @ViewState private var errorMessage: String?
 
-    init(draft: EntryDraft) {
-        isNew = draft.isNew
-        _entry = ViewState(initialValue: draft.entry)
+    init(
+        entry: TimeEntry, purpose: EntryWindow.Purpose, onEdit: @escaping () -> Void = {},
+        close: @escaping () -> Void
+    ) {
+        self.purpose = purpose
+        self.onEdit = onEdit
+        self.close = close
+        awayDuration = entry.end.timeIntervalSince(entry.start)
+        _entry = ViewState(initialValue: entry)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if purpose == .question {
+                Text("You were away for \(formatDuration(awayDuration)). What did you do?").font(.headline)
+            }
             Form {
                 TextField("What", text: $entry.name, prompt: Text("For example a lecture or a meeting"))
                 Picker("Project", selection: $entry.projectID) {
@@ -75,16 +117,18 @@ struct EntryView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                if !isNew { Button("Delete…", role: .destructive) { isConfirmingDeletion = true } }
+                if purpose == .edit { Button("Delete…", role: .destructive) { isConfirmingDeletion = true } }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isNew ? "Add" : "Save") { attempt { try tracker.saveEntry(entry) } }
+                Button(purpose == .question ? "Skip" : "Cancel", role: .cancel, action: close)
+                    .keyboardShortcut(.cancelAction)
+                Button(purpose == .edit ? "Save" : "Add") { attempt { try tracker.saveEntry(entry) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(entry.end <= entry.start)
             }
         }
         .padding(20)
         .frame(width: 440)
+        .onChange(of: entry) { onEdit() }
         .confirmationDialog("Delete this entry?", isPresented: $isConfirmingDeletion) {
             Button("Delete", role: .destructive) { attempt { try tracker.deleteEntry(entry.id) } }
         } message: {
@@ -109,7 +153,7 @@ struct EntryView: View {
     private func attempt(_ action: () throws -> Void) {
         do {
             try action()
-            dismiss()
+            close()
         } catch {
             errorMessage = error.localizedDescription
         }

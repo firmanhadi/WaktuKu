@@ -173,10 +173,7 @@ struct DashboardView: View {
             )
         case .entries:
             List(entries) { entry in
-                EntryRow(entry: entry) {
-                    tracker.entryDraft = EntryDraft(entry: entry, isNew: false)
-                    openWindow(id: EntryWindow.id)
-                }
+                EntryRow(entry: entry) { EntryWindow.show(entry, for: .edit, tracker: tracker) }
             }
             .listStyle(.inset)
         }
@@ -241,8 +238,7 @@ struct DashboardView: View {
             Spacer()
             Text(heading).font(.headline)
             Button("Add Time…") {
-                tracker.draftEntry(on: isCurrent ? Date() : date)
-                openWindow(id: EntryWindow.id)
+                EntryWindow.show(tracker.newEntry(on: isCurrent ? Date() : date), for: .add, tracker: tracker)
             }
         }
     }

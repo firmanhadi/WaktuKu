@@ -727,3 +727,41 @@ private func shown(_ store: ActivityStore) throws -> Set<String> {
     try recorder.record(.away(since: at(115)), at: at(130))
     #expect(try seconds(store) == ["test.editor": 115])
 }
+
+@Test func asksOnlyAboutLongerTimeAway() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Asia/Jakarta")!
+    let noon = calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 12))!
+    func time(_ minutes: Double) -> Date { noon.addingTimeInterval(minutes * 60) }
+    func period(_ from: Double, _ to: Double) -> DateInterval { DateInterval(start: time(from), end: time(to)) }
+    var away = AwayPeriod()
+    func comeBack(_ minutes: Double) -> DateInterval? {
+        away.comeBack(at: time(minutes), minimum: 1800, calendar: calendar)
+    }
+
+    #expect(comeBack(0) == nil)
+    // Locking the screen, then sleep.
+    away.leave(at: time(1))
+    away.leave(at: time(10))
+    #expect(comeBack(60) == period(1, 60))
+    #expect(comeBack(61) == nil)
+    // A short visit without an answer.
+    away.leave(at: time(63))
+    #expect(comeBack(70) == period(1, 70))
+    // The next period stands on its own after an answer, or after a longer time at the computer.
+    away.answer()
+    away.leave(at: time(71))
+    #expect(comeBack(90) == nil)
+    away.leave(at: time(100))
+    #expect(comeBack(140) == period(100, 140))
+    // Several short periods add up.
+    away.leave(at: time(200))
+    #expect(comeBack(220) == nil)
+    away.leave(at: time(221))
+    #expect(comeBack(240) == period(200, 240))
+    // Overnight.
+    away.leave(at: time(600))
+    #expect(comeBack(1200) == nil)
+    away.leave(at: time(1201))
+    #expect(comeBack(1240) == period(1201, 1240))
+}
